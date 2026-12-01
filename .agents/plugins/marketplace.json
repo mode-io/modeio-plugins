@@ -1,0 +1,20 @@
+{
+  "name": "modeio",
+  "interface": {
+    "displayName": "ModeIO"
+  },
+  "plugins": [
+    {
+      "name": "modeio-redact",
+      "source": {
+        "source": "local",
+        "path": "./plugins/modeio-redact"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
