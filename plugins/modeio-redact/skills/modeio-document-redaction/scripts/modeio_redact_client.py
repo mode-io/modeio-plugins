@@ -49,7 +49,19 @@ TEXT_RETRY_AFTER_CODES: dict[int, frozenset[str]] = {
 PENDING_STATUSES = frozenset({"queued", "processing"})
 TERMINAL_STATUSES = frozenset({"completed", "failed", "unsupported", "expired"})
 # openapi BuiltInRedactionCategory; omitting policy.enabled_categories enables all of them.
-BUILT_IN_CATEGORIES = ("email", "phone", "id_number", "bank_card", "credential", "person_name", "address", "org")
+BUILT_IN_CATEGORIES = (
+    "email",
+    "phone",
+    "id_number",
+    "bank_card",
+    "credential",
+    "person_name",
+    "address",
+    "org",
+    "social_account",
+    "network_address",
+    "property_id",
+)
 # A job id that never exists: GET on it answers 404 for a valid key and 401 for an invalid one, creating nothing.
 CREDENTIAL_PROBE_JOB_ID = "modeio-credential-check"
 # File types a file job accepts, by extension; the API decides the type from the file name and MIME type.

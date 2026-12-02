@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "modeio-redact",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "用 ModeIO 给 Word、PPT、PDF、文本文件或粘贴的文字脱敏",
   "extensions": {
     "com.openai": {

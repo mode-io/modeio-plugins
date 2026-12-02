@@ -68,6 +68,9 @@ CATEGORY_LABELS = {
     "person_name": "人名",
     "address": "地址",
     "org": "机构名称",
+    "social_account": "社交账号",
+    "network_address": "网络地址",
+    "property_id": "车牌与权属证号",
     "custom_term": "自定义词条",
 }
 SUPPORTED = "能脱敏 .txt、.md、.docx、.pptx 和 .pdf 文件，或直接粘贴的文字"
