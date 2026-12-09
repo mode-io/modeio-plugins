@@ -2,7 +2,7 @@
 
 本仓库是 ModeIO 的 Codex 插件市场。插件 `modeio`（ModeIO）内置三个 Skill，安装一次并配置一把 API Key 即可使用全部能力：
 
-- **ModeIO 脱敏（`modeio-redaction`）**：不可逆脱敏 Word、PPT、PDF、文本文件或粘贴的文字，副本保存在原文件旁边。
+- **ModeIO 脱敏（`modeio-redaction`）**：不可逆脱敏 Word、PPT、PDF、静态图片（PNG/JPEG/WEBP）、CSV、Excel、文本文件或粘贴的文字，副本保存在原文件旁边。
 - **ModeIO 合规评估（`modeio-compliance`）**：评估业务场景的本地合规与跨境数据传输合规风险。
 - **ModeIO 安全评估（`modeio-safety`）**：评估文本内容安全与 Agent 指令安全（提示注入、越权、泄密）。
 
@@ -42,7 +42,7 @@ codex plugin marketplace remove modeio
 
 ## English
 
-ModeIO for Codex: one plugin containing three Skills — `modeio-redaction` (document and text redaction), `modeio-compliance` (local and cross-border compliance assessment), and `modeio-safety` (content and agent-instruction safety assessment). Requires a ModeIO account and API key.
+ModeIO for Codex: one plugin containing three Skills — `modeio-redaction` (document, image, spreadsheet, and text redaction), `modeio-compliance` (local and cross-border compliance assessment), and `modeio-safety` (content and agent-instruction safety assessment). Requires a ModeIO account and API key.
 
 ```bash
 codex plugin marketplace add mode-io/modeio-plugins

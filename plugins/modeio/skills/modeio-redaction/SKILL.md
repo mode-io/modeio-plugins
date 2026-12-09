@@ -1,6 +1,6 @@
 ---
 name: modeio-redaction
-description: 用 ModeIO 不可逆脱敏本地文件（.txt、.md、.docx、.pptx、.pdf）或粘贴文字中的个人与敏感信息，生成可外发副本。触发条件：用户要求脱敏、去标识化、遮盖敏感信息，或外发共享前清理文档中的个人数据。
+description: 用 ModeIO 不可逆脱敏本地文件（.txt、.md、.docx、.pptx、.pdf、图片、.csv、.xlsx）或粘贴文字中的个人与敏感信息，生成可外发副本。触发条件：用户要求脱敏、去标识化、遮盖敏感信息，或外发共享前清理文档中的个人数据。
 compatibility: 需要 Python 3（只用标准库）、读写本地文件、运行脚本，以及访问 ModeIO API 的网络。
 ---
 
@@ -11,7 +11,7 @@ compatibility: 需要 Python 3（只用标准库）、读写本地文件、运�
 ## 执行步骤
 
 1. 按输入形态运行脚本（命令超时至少给 120 秒）：
-   - 本地文件：`python3 scripts/modeio.py redact <文件路径>`。`.docx`、`.pptx`、`.pdf` 默认输出 Markdown 副本；用户要求保留版面或外发 PDF 时加 `--output-format pdf`。
+   - 本地文件：`python3 scripts/modeio.py redact <文件路径>`。省略 `--output-format` 时按文件类型使用默认输出（Word/PPT/PDF/Excel 为 Markdown，图片为涂黑图片，CSV 为 CSV，`.txt`/`.md` 为同类型文字）；需要指定时可加 `--output-format pdf|markdown|image|csv|xlsx`。
    - 粘贴文字（经标准输入传入，原文不落盘）：
      ```sh
      python3 scripts/modeio.py redact - <<'MODEIO_TEXT_END'

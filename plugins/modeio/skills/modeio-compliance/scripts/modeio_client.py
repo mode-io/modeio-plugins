@@ -75,9 +75,15 @@ FILE_TYPES: dict[str, str] = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "pdf": "application/pdf",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "csv": "text/csv",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
-# output_format of a file job: .docx, .pptx and .pdf files choose; .txt and .md files always return the same type of text.
-OUTPUT_FORMATS = ("markdown", "pdf")
+# output_format of a file job (packages/contracts/redact-formats.json).
+OUTPUT_FORMATS = ("markdown", "pdf", "image", "csv", "xlsx")
 
 # Public assessment endpoints and limits (packages/contracts/capability-catalog.ts & openapi.yaml).
 ASSESSMENT_PATHS: dict[str, str] = {

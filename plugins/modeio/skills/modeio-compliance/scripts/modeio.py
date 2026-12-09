@@ -82,8 +82,8 @@ CATEGORY_LABELS = {
     "property_id": "车牌与权属证号",
     "custom_term": "自定义词条",
 }
-SUPPORTED = "能脱敏 .txt、.md、.docx、.pptx 和 .pdf 文件，或直接粘贴的文字"
-UNSUPPORTED_ADVICE = "表格和图片文件不支持。可以把内容另存为 .docx 或 .pdf 再脱敏，或者把要脱敏的文字直接发过来。"
+SUPPORTED = "能脱敏 .txt、.md、.docx、.pptx、.pdf、.png、.jpg/.jpeg、.webp、.csv 和 .xlsx 文件，或直接粘贴的文字"
+UNSUPPORTED_ADVICE = "可以把内容另存为受支持的格式再脱敏，或者把要脱敏的文字直接发过来。"
 UNKNOWN_SUBMISSION = (
     "请先到 ModeIO 控制台的「脱敏任务」页面确认：已有这次的任务，就用 --resume <任务 ID> 取回结果；没有，再重新运行。"
     "已提交时直接重新运行会新建任务并再次扣费。"
@@ -111,8 +111,11 @@ RESULT_LIMITS = "脱敏不可撤销；ModeIO 不保证找出每一处敏感信�
 DOCUMENT_OUTPUT_NOTES = {
     "markdown": "副本是 Markdown，保留文字、标题、列表和表格，图片和链接不在副本里。",
     "pdf": "副本是 PDF，每页转成图片后涂黑，原文件的批注、修订、链接和附件不在副本里。",
+    "image": "副本是像素涂黑后的图片，原图元数据已剥离；非文字内容（人像、印章、签名等）原样保留。",
+    "csv": "副本是脱敏后的 UTF-8 CSV，保留原表行列结构。",
+    "xlsx": "副本是新建的 Excel 工作簿（仅含脱敏后的可见纯值），原文件的公式、隐藏表/行列、批注和元数据不在副本里。",
 }
-DOCUMENT_TYPES = {"docx", "pptx", "pdf"}
+DOCUMENT_TYPES = {"docx", "pptx", "pdf", "image", "csv", "xlsx"}
 BILLING_UNITS = {"character": "个字符", "page": "页"}
 FAILED_JOB_STATUSES = TERMINAL_STATUSES - {"completed"}
 # os.link errors that mean the file system has no hard links, so publishing falls back to exclusive create.
@@ -444,11 +447,11 @@ def failure(error: ModeIOApiError, base_url: str, resume: Callable[[str], str] |
     elif code == "QUEUE_TIMEOUT":
         message = "ModeIO 这次没能及时处理，没有生成脱敏副本。可以再运行一次，会新建一个任务并按新任务计费。"
     elif code == "INSUFFICIENT_BALANCE" and job.get("status") == "failed":
-        # PDF output checks the balance against the page count before processing; the job ends uncharged.
+        # Page-billed outputs (PDF and image) check the balance against page count before processing; the job ends uncharged.
         message = join_sentences(
             f"ModeIO 没有处理这个文件：{detail}",
             "这次没有扣费。可以在 ModeIO 控制台充值后重新运行同一条命令，"
-            "或者去掉 --output-format pdf 改要 Markdown 副本，按字符计费，通常便宜得多。",
+            "或者加上 --output-format markdown 改要 Markdown 副本，按字符计费，通常便宜得多。",
         )
     elif job.get("status") == "failed":
         message = join_sentences(
@@ -825,7 +828,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     redact_parser.add_argument(
-        "source", metavar="文件|-", help=".txt、.md、.docx、.pptx 或 .pdf 文件，不超过 10 MB；传 - 表示从标准输入读取文字"
+        "source",
+        metavar="文件|-",
+        help=".txt、.md、.docx、.pptx、.pdf、.png、.jpg/.jpeg、.webp、.csv 或 .xlsx 文件，不超过 10 MB；传 - 表示从标准输入读取文字",
     )
     redact_parser.add_argument("--output-dir", type=Path, default=None, help="副本保存目录，默认是原文件所在目录")
     redact_parser.add_argument(
@@ -833,8 +838,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=OUTPUT_FORMATS,
         default=None,
         help=(
-            ".docx、.pptx 和 .pdf 的副本格式：markdown（默认）输出 <原名>.redacted.md，保留文字、标题、列表和表格；"
-            "pdf 输出逐页涂黑的 <原名>.redacted.pdf。.txt 和 .md 文件总是输出同类型的文字"
+            "按输入类型选择副本格式：.docx/.pptx/.pdf 可选 markdown（默认）或 pdf；图片可选 image（默认）或 markdown；"
+            ".csv 可选 csv（默认）或 markdown；.xlsx 可选 markdown（默认）或 xlsx；.txt 与 .md 总是输出同类型文字"
         ),
     )
     redact_parser.add_argument(
@@ -850,7 +855,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--style",
         choices=("block", "label"),
         default=None,
-        help="block（默认）把命中内容换成黑块；label 换成 [REDACTED:类别]，只用于文字和 Markdown 输出，不能与 pdf 一起用",
+        help="block（默认）把命中内容换成黑块；label 换成 [REDACTED:类别]，适用于文字、Markdown、CSV 和 XLSX 输出，不能与 pdf 或 image 一起用",
     )
     redact_parser.add_argument(
         "--resume", metavar="JOB_ID", default=None, help="继续等待并取回已提交的任务，不重新提交"
