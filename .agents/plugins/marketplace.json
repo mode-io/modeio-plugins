@@ -5,10 +5,10 @@
   },
   "plugins": [
     {
-      "name": "modeio-redact",
+      "name": "modeio",
       "source": {
         "source": "local",
-        "path": "./plugins/modeio-redact"
+        "path": "./plugins/modeio"
       },
       "policy": {
         "installation": "AVAILABLE",

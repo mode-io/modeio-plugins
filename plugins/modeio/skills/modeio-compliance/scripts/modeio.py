@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""ModeIO document redaction: the only command of this Skill.
+"""ModeIO Agent Skills CLI: shared by modeio-redaction, modeio-compliance, and modeio-safety.
 
-  redact <file | ->   redact a local .txt/.md/.docx/.pptx/.pdf file, or text read from stdin when the path is "-"
-  setup               check the API key with ModeIO, then save it for later runs
+  redact <file | ->                     redact a local file, or text from stdin when path is "-"
+  compliance <local | cross-border>     assess local or cross-border compliance risk
+  safety <content | instruction>        assess content safety or agent instruction safety
+  setup                                 check the API key with ModeIO, then save it for later runs
 
 Every run prints one JSON object on stdout. ``status`` is the caller's next step and ``user_message`` is what to
 tell the user. Exit codes: 0 completed or saved, 1 error, 2 setup_required, 3 pending.
@@ -25,11 +27,18 @@ from typing import Any
 from urllib.parse import urlparse
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
-# The packaged Skill carries the shared client next to this script; a repository checkout imports it from adapters/shared.
-_CLIENT_DIR = _SCRIPT_DIR if (_SCRIPT_DIR / "modeio_redact_client.py").is_file() else _SCRIPT_DIR.parents[2] / "shared"
+# Packaged Skills carry modeio_client.py beside modeio.py; repository checkouts import from adapters/shared.
+_CLIENT_DIR = next(
+    (
+        candidate
+        for candidate in (_SCRIPT_DIR, _SCRIPT_DIR.parents[1] / "shared", _SCRIPT_DIR.parents[2] / "shared")
+        if (candidate / "modeio_client.py").is_file()
+    ),
+    _SCRIPT_DIR,
+)
 sys.path.insert(0, str(_CLIENT_DIR))
 
-from modeio_redact_client import (  # noqa: E402
+from modeio_client import (  # noqa: E402
     BUILT_IN_CATEGORIES,
     FILE_TYPES,
     MAX_INPUT_BYTES,
@@ -38,8 +47,8 @@ from modeio_redact_client import (  # noqa: E402
     TERMINAL_STATUSES,
     TEXT_FILE_NAME,
     CompletedOutput,
-    RedactApiError,
-    RedactClient,
+    ModeIOApiError,
+    ModeIOClient,
     WaitTimeout,
     generate_idempotency_key,
     pick,
@@ -84,6 +93,19 @@ TEXT_CHARGE_UNKNOWN = (
     "这次没有拿到脱敏结果，ModeIO 是否已经处理并扣费无法确定，可以在 ModeIO 控制台的「用量」页面查看。"
     "再运行一次会重新脱敏，成功时按这一次扣费。"
 )
+ASSESSMENT_CHARGE_UNKNOWN = (
+    "这次没有拿到评估结果，ModeIO 是否已经处理并扣费无法确定，可以在 ModeIO 控制台的「用量」页面查看。"
+    "再运行一次会重新评估，成功时按这一次扣费。"
+)
+COMPLIANCE_DISCLAIMER = "以上评估由模型辅助生成，仅供参考，不构成法律意见、认证或审批；法规依据未经独立核验，可更换法域或法规重新评估。"
+SAFETY_DISCLAIMER = "以上评估由模型辅助生成，仅供参考；平台不阻断或执行任何操作（enforced 为 false）。"
+ASSESSMENT_ENDPOINT_TO_SKILL = {
+    "/v1/compliance/local": "compliance local",
+    "/v1/compliance/cross-border": "compliance cross-border",
+    "/v1/safety/content": "modeio-safety（safety content）",
+    "/v1/safety/instruction": "modeio-safety（safety instruction）",
+    "/v1/redactions/text": "modeio-redaction（redact -）",
+}
 RESULT_LIMITS = "脱敏不可撤销；ModeIO 不保证找出每一处敏感信息，外发前请再检查一遍。"
 # What a copy of a .docx, .pptx or .pdf file contains, by output_format.
 DOCUMENT_OUTPUT_NOTES = {
@@ -361,7 +383,7 @@ def join_sentences(first: str, second: str) -> str:
     return f"{first}{second}" if first[-1:] in "。！？；" else f"{first} {second}"
 
 
-def failure(error: RedactApiError, base_url: str, resume: Callable[[str], str] | None = None) -> Outcome:
+def failure(error: ModeIOApiError, base_url: str, resume: Callable[[str], str] | None = None) -> Outcome:
     """Turn a file job's client error into the caller's next step, keeping the Problem ``code`` and ``detail``.
 
     "Nothing submitted, nothing charged" is said only when the API refused the create request. Whenever a job may
@@ -451,8 +473,8 @@ def failure(error: RedactApiError, base_url: str, resume: Callable[[str], str] |
     return Outcome("error", message, **fields)
 
 
-def text_failure(error: RedactApiError, base_url: str) -> Outcome:
-    """A synchronous text request has no job: say there is no result, and whether it was charged as far as is known.
+def _sync_failure(error: ModeIOApiError, base_url: str, *, action: str, unknown_charge: str) -> Outcome:
+    """A synchronous request has no job: say there is no result, and whether it was charged as far as is known.
 
     A Problem from the API means it refused or failed the request, which the contract never charges.
     """
@@ -473,7 +495,7 @@ def text_failure(error: RedactApiError, base_url: str) -> Outcome:
             )
         else:
             reason = f"ModeIO 的响应出错（{code}）：{detail}"
-        return Outcome("error", join_sentences(reason, TEXT_CHARGE_UNKNOWN), **fields)
+        return Outcome("error", join_sentences(reason, unknown_charge), **fields)
     if code == "INSUFFICIENT_BALANCE":
         message = "ModeIO 账户余额不足，这次没有扣费。请在 ModeIO 控制台充值后再试。"
     elif code == "ACCOUNT_NOT_ACTIVE":
@@ -482,12 +504,24 @@ def text_failure(error: RedactApiError, base_url: str) -> Outcome:
         message = join_sentences(f"ModeIO 暂时繁忙：{detail}", "这次没有扣费；等一两分钟再运行同一条命令。")
     elif code in {"VALIDATION_FAILED", "PAYLOAD_TOO_LARGE"}:
         message = join_sentences(f"ModeIO 拒绝了这次请求：{detail}", "这次没有扣费。")
+    elif code == "MODEL_OUTPUT_INVALID":
+        message = join_sentences(f"ModeIO 没能生成有效的评估结果：{detail}", "这次没有扣费，可调整表述后再试。")
+    elif code == "MODEL_TIMEOUT":
+        message = join_sentences(f"ModeIO 评估超时：{detail}", "这次没有扣费，请稍后再试。")
     else:
         request = f"把请求编号 {fields['request_id']} 发给 ModeIO 支持" if fields.get("request_id") else "联系 ModeIO 支持"
         message = join_sentences(
-            f"ModeIO 这次没能完成脱敏（{code}）：{detail}", f"这次没有扣费，可以再运行一次；仍然失败时{request}。"
+            f"ModeIO 这次没能完成{action}（{code}）：{detail}", f"这次没有扣费，可以再运行一次；仍然失败时{request}。"
         )
     return Outcome("error", message, **fields)
+
+
+def text_failure(error: ModeIOApiError, base_url: str) -> Outcome:
+    return _sync_failure(error, base_url, action="脱敏", unknown_charge=TEXT_CHARGE_UNKNOWN)
+
+
+def assessment_failure(error: ModeIOApiError, base_url: str) -> Outcome:
+    return _sync_failure(error, base_url, action="评估", unknown_charge=ASSESSMENT_CHARGE_UNKNOWN)
 
 
 def read_text(stdin: Any) -> str:
@@ -537,13 +571,13 @@ def redact(
     mime_type = None if is_text or resume_job_id else classify_input(input_path)
     text = None if not is_text or resume_job_id else read_text(stdin if stdin is not None else sys.stdin)
     api_key, base_url = load_config(environ, credentials or credentials_path())
-    client = RedactClient(base_url, api_key, transport=transport, sleeper=sleeper, clock=clock)
+    client = ModeIOClient(base_url, api_key, transport=transport, sleeper=sleeper, clock=clock)
     operation = client.start_operation(wait_seconds)
     policy = policy_from(categories, custom_terms)
     if text is not None and len(text) <= MAX_SYNC_TEXT_CHARS:
         try:
             result = client.redact_text(text, operation=operation, policy=policy, redaction_style=style)
-        except RedactApiError as error:
+        except ModeIOApiError as error:
             raise text_failure(error, base_url) from error
         fields = pick(result, "request_id", "redaction_count", "detected_categories", "category_counts", "billing")
         return completed_text(result["text"], result, fields, output_dir or Path.cwd())
@@ -567,7 +601,7 @@ def redact(
                 output_format=output_format,
             )
         result = client.complete(job, operation)
-    except RedactApiError as error:
+    except ModeIOApiError as error:
         raise failure(error, base_url, lambda job_id: resume_command(source, output_dir, job_id)) from error
     if isinstance(result, WaitTimeout):
         fields = pick(result.job, "job_id", "retry_after_seconds")
@@ -582,6 +616,125 @@ def redact(
     if is_text:
         return completed_text(result.content.decode("utf-8"), result.job, job_fields(result.job), output_dir or Path.cwd())
     return completed_file(result, input_path, output_dir or input_path.parent)
+
+
+def _read_stdin_text(stdin: Any) -> str:
+    raw = stdin.buffer.read() if hasattr(stdin, "buffer") else stdin.read()
+    return raw.decode("utf-8", errors="strict") if isinstance(raw, bytes) else str(raw)
+
+
+def _assessment_payload(
+    *,
+    query: str | None,
+    context: str | None,
+    json_stdin: bool,
+    extra: Mapping[str, Any],
+    stdin: Any,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    if json_stdin:
+        raw = _read_stdin_text(stdin)
+        try:
+            parsed = json.loads(raw)
+        except ValueError as error:
+            raise Outcome("error", "标准输入不是合法的 JSON 对象。", code="INVALID_ARGUMENTS") from error
+        if not isinstance(parsed, dict):
+            raise Outcome("error", "标准输入必须是 JSON 对象。", code="INVALID_ARGUMENTS")
+        payload.update(parsed)
+    if query == "-":
+        payload["query"] = _read_stdin_text(stdin)
+    elif query is not None:
+        payload["query"] = query
+    if context is not None:
+        payload["context"] = context
+    for key, value in extra.items():
+        if value is not None:
+            payload[key] = value
+    if not isinstance(payload.get("query"), str) or not payload["query"].strip():
+        raise Outcome("error", "缺少评估内容（query）。用 --query 传入，或用 --query - / --json-stdin 经标准输入传入。", code="EMPTY_INPUT")
+    return payload
+
+
+def _compliance_user_message(result: Mapping[str, Any]) -> str:
+    status = str(result.get("status") or "")
+    if status == "ok" and isinstance(result.get("assessment"), Mapping):
+        assessment = result["assessment"]
+        score = assessment.get("score")
+        summary = str(assessment.get("summary") or "")
+        head = f"合规评估完成（评分 {score}/100）。{summary}" if score is not None else f"合规评估完成。{summary}"
+        return join_sentences(head, COMPLIANCE_DISCLAIMER)
+    prompt = str(result.get("prompt") or "")
+    if status == "use_other" and isinstance(result.get("suggested"), Mapping):
+        endpoint = str(result["suggested"].get("endpoint") or "")
+        target = ASSESSMENT_ENDPOINT_TO_SKILL.get(endpoint, endpoint)
+        return join_sentences(prompt, f"建议改用 {target}。")
+    return prompt or f"合规评估返回状态 {status}。"
+
+
+def assess(
+    assessment_id: str,
+    *,
+    query: str | None = None,
+    context: str | None = None,
+    jurisdiction: str | None = None,
+    law: str | None = None,
+    origin: str | None = None,
+    destination: str | None = None,
+    confirmed: bool = False,
+    json_stdin: bool = False,
+    stdin: Any = None,
+    environ: Mapping[str, str] = os.environ,
+    credentials: Path | None = None,
+    transport: Any | None = None,
+    sleeper: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    wait_seconds: int = WAIT_SECONDS,
+) -> dict[str, Any]:
+    """Call one of the four synchronous assessment endpoints."""
+    extra: dict[str, Any] = {}
+    if assessment_id.startswith("compliance-"):
+        for key, value in (("jurisdiction", jurisdiction), ("law", law), ("origin", origin), ("destination", destination)):
+            if value is not None:
+                extra[key] = value
+        if confirmed:
+            extra["confirmed"] = True
+    payload = _assessment_payload(
+        query=query,
+        context=context,
+        json_stdin=json_stdin,
+        extra=extra,
+        stdin=stdin if stdin is not None else sys.stdin,
+    )
+    api_key, base_url = load_config(environ, credentials or credentials_path())
+    client = ModeIOClient(base_url, api_key, transport=transport, sleeper=sleeper, clock=clock)
+    operation = client.start_operation(wait_seconds)
+    try:
+        output = client.assess(assessment_id, payload, operation=operation)
+    except ModeIOApiError as error:
+        raise assessment_failure(error, base_url) from error
+    result = output.result
+    if assessment_id.startswith("compliance-"):
+        message = _compliance_user_message(result)
+        return Outcome(
+            "completed",
+            message,
+            assessment_id=assessment_id,
+            assessment_status=result.get("status"),
+            request_id=output.request_id or None,
+            result=result,
+        ).output
+    verdict = str(result.get("verdict") or "")
+    reason = str(result.get("reason") or "")
+    message = join_sentences(f"安全评估结论：{verdict}。{reason}", SAFETY_DISCLAIMER)
+    return Outcome(
+        "completed",
+        message,
+        assessment_id=assessment_id,
+        assessment_status=result.get("status"),
+        verdict=verdict,
+        request_id=output.request_id or None,
+        result=result,
+    ).output
 
 
 def setup(
@@ -605,10 +758,10 @@ def setup(
     api_key = api_key.strip()
     if not api_key:
         raise setup_required("没有收到要保存的 API Key。")
-    client = RedactClient(base_url, api_key, transport=transport, clock=clock)
+    client = ModeIOClient(base_url, api_key, transport=transport, clock=clock)
     try:
         client.check_credentials(client.start_operation(SETUP_WAIT_SECONDS))
-    except RedactApiError as error:
+    except ModeIOApiError as error:
         if error.code == "NOT_A_MODEIO_API":
             if base_url == DEFAULT_BASE_URL:
                 message = f"{base_url} 下没有 ModeIO 的任务接口，这个安装包可能已经过期：请到 ModeIO 文档的 Skill 页面重新下载。"
@@ -658,7 +811,7 @@ class JsonArgumentParser(argparse.ArgumentParser):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = JsonArgumentParser(
-        description="ModeIO 文档脱敏。每次运行打印一个 JSON；status 是下一步，user_message 是要告诉用户的话。",
+        description="ModeIO CLI：脱敏、合规评估与安全评估。每次运行打印一个 JSON；status 是下一步，user_message 是要告诉用户的话。",
         epilog="退出码：0 completed 或 saved，1 error，2 setup_required，3 pending。",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -703,6 +856,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--resume", metavar="JOB_ID", default=None, help="继续等待并取回已提交的任务，不重新提交"
     )
 
+    compliance_parser = commands.add_parser(
+        "compliance",
+        help="本地或跨境合规评估",
+        description="调用 ModeIO 本地合规（local）或跨境合规（cross-border）同步评估接口。",
+    )
+    compliance_parser.add_argument("scope", choices=("local", "cross-border"), help="评估类型：local 或 cross-border")
+    compliance_parser.add_argument("--query", default=None, help="业务场景描述（最多 8,000 字符）；传 - 表示从标准输入读取")
+    compliance_parser.add_argument("--context", default=None, help="可选补充背景（最多 2,000 字符）")
+    compliance_parser.add_argument("--jurisdiction", default=None, help="适用的国家或地区（最多 100 字符）")
+    compliance_parser.add_argument("--law", default=None, help="具体法规名称（最多 150 字符）")
+    compliance_parser.add_argument("--origin", default=None, help="跨境传输发送地（最多 100 字符）")
+    compliance_parser.add_argument("--destination", default=None, help="跨境传输接收地（最多 100 字符）")
+    compliance_parser.add_argument("--confirmed", action="store_true", help="确认 needs_confirm 的推断范围后重新提交")
+    compliance_parser.add_argument("--json-stdin", action="store_true", help="从标准输入读取完整 JSON 请求体（适用于 resubmit）")
+
+    safety_parser = commands.add_parser(
+        "safety",
+        help="内容安全或指令安全评估",
+        description="调用 ModeIO 内容安全（content）或指令安全（instruction）同步评估接口。",
+    )
+    safety_parser.add_argument("kind", choices=("content", "instruction"), help="评估类型：content 或 instruction")
+    safety_parser.add_argument("--query", default=None, help="待评估文本或指令（最多 8,000 字符）；传 - 表示从标准输入读取")
+    safety_parser.add_argument("--context", default=None, help="业务语境或 Agent 任务边界（最多 2,000 字符）")
+    safety_parser.add_argument("--json-stdin", action="store_true", help="从标准输入读取完整 JSON 请求体")
+
     setup_parser = commands.add_parser(
         "setup",
         help="验证并保存 API Key",
@@ -721,6 +899,25 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "setup":
             output = setup(key_from_stdin=args.key_stdin)
+        elif args.command == "compliance":
+            output = assess(
+                f"compliance-{args.scope}",
+                query=args.query,
+                context=args.context,
+                jurisdiction=args.jurisdiction,
+                law=args.law,
+                origin=args.origin,
+                destination=args.destination,
+                confirmed=args.confirmed,
+                json_stdin=args.json_stdin,
+            )
+        elif args.command == "safety":
+            output = assess(
+                f"safety-{args.kind}",
+                query=args.query,
+                context=args.context,
+                json_stdin=args.json_stdin,
+            )
         else:
             output = redact(
                 args.source,

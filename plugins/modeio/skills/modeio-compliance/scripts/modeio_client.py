@@ -1,8 +1,9 @@
-"""ModeIO Public Redaction API client shared by the Dify plugin and the document redaction Skill.
+"""ModeIO Public API client shared by the Dify plugin and ModeIO Agent Skills.
 
 The packaging scripts copy this module next to each adapter entry point, so every distributable
-stays self-contained. It uses the standard library only: synchronous text redaction, and create, poll
-and download of file jobs, follow docs/contracts/redact-api.md and docs/contracts/adapter-contract.md.
+is standalone. Standard library only: redaction (synchronous text and file jobs) and the four
+synchronous assessment endpoints follow docs/contracts/redact-api.md, docs/designs/assessments.md
+and docs/contracts/adapter-contract.md.
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DEFAULT_DEADLINE_SECONDS = 270
 REQUEST_TIMEOUT_SECONDS = 30
-# The API waits up to 60 seconds for a synchronous text redaction; the client waits a little longer for the answer.
-TEXT_REQUEST_TIMEOUT_SECONDS = 75
+# The API waits up to 60 seconds for a synchronous text redaction or assessment; the client waits a little longer.
+SYNC_REQUEST_TIMEOUT_SECONDS = 75
+TEXT_REQUEST_TIMEOUT_SECONDS = SYNC_REQUEST_TIMEOUT_SECONDS
 DEFAULT_POLL_INTERVAL_SECONDS = 2
 MIN_POLL_INTERVAL_SECONDS = 1
 MAX_POLL_INTERVAL_SECONDS = 10
@@ -41,11 +43,12 @@ RETRY_AFTER_CODES: dict[int, frozenset[str]] = {
     429: frozenset({RATE_LIMIT_CODE, "ACTIVE_JOB_LIMIT_EXCEEDED"}),
     503: frozenset({"SERVICE_OVERLOADED", "SEMANTIC_DETECTION_UNAVAILABLE"}),
 }
-# 同步文字：被拒绝或失败的请求不扣费，带 Retry-After 的限速、并发上限与繁忙按同样方式等待后重发。
-TEXT_RETRY_AFTER_CODES: dict[int, frozenset[str]] = {
+# 同步文字脱敏与四个评估：被拒绝或失败的请求不扣费，带 Retry-After 的限速、并发上限与繁忙等待后重发。
+SYNC_RETRY_AFTER_CODES: dict[int, frozenset[str]] = {
     429: frozenset({RATE_LIMIT_CODE, "ACTIVE_REQUEST_LIMIT_EXCEEDED"}),
     503: frozenset({"SERVICE_OVERLOADED", "MODEL_UNAVAILABLE"}),
 }
+TEXT_RETRY_AFTER_CODES = SYNC_RETRY_AFTER_CODES
 PENDING_STATUSES = frozenset({"queued", "processing"})
 TERMINAL_STATUSES = frozenset({"completed", "failed", "unsupported", "expired"})
 # openapi BuiltInRedactionCategory; omitting policy.enabled_categories enables all of them.
@@ -75,6 +78,26 @@ FILE_TYPES: dict[str, str] = {
 }
 # output_format of a file job: .docx, .pptx and .pdf files choose; .txt and .md files always return the same type of text.
 OUTPUT_FORMATS = ("markdown", "pdf")
+
+# Public assessment endpoints and limits (packages/contracts/capability-catalog.ts & openapi.yaml).
+ASSESSMENT_PATHS: dict[str, str] = {
+    "compliance-local": "v1/compliance/local",
+    "compliance-cross-border": "v1/compliance/cross-border",
+    "safety-content": "v1/safety/content",
+    "safety-instruction": "v1/safety/instruction",
+}
+COMPLIANCE_ASSESSMENT_IDS = frozenset({"compliance-local", "compliance-cross-border"})
+SAFETY_ASSESSMENT_IDS = frozenset({"safety-content", "safety-instruction"})
+COMPLIANCE_STATUSES = frozenset({"ok", "needs_input", "needs_confirm", "use_other"})
+SAFETY_VERDICTS = frozenset({"safe", "unsafe"})
+ASSESSMENT_FIELD_MAX_CHARS: dict[str, int] = {
+    "query": 8_000,
+    "context": 2_000,
+    "jurisdiction": 100,
+    "law": 150,
+    "origin": 100,
+    "destination": 100,
+}
 
 Job = dict[str, Any]
 Problem = dict[str, Any]
@@ -123,11 +146,11 @@ def redacted_name(input_name: str, output_file: Mapping[str, Any], marker: str =
     return f"{PurePath(input_name).stem}{marker}{PurePath(str(output_file.get('filename') or '')).suffix}"
 
 
-def pick(job: Mapping[str, Any], *fields: str) -> dict[str, Any]:
-    return {field: job[field] for field in fields if field in job}
+def pick(record: Mapping[str, Any], *fields: str) -> dict[str, Any]:
+    return {field: record[field] for field in fields if field in record}
 
 
-class RedactApiError(Exception):
+class ModeIOApiError(Exception):
     """A Problem-shaped failure; ``job`` carries the last known public job when one exists."""
 
     def __init__(self, problem: Problem, status_code: int | None = None, job: Mapping[str, Any] | None = None) -> None:
@@ -156,7 +179,7 @@ class RedactApiError(Exception):
 
     @property
     def api_problem(self) -> bool:
-        """ModeIO answered with an error status and its own Problem: a synchronous text request it refused or failed.
+        """ModeIO answered with an error status and its own Problem: a synchronous request it refused or failed.
 
         The public contract charges a synchronous request only when it succeeds, so this one was not charged.
         Network failures, timeouts and answers without a Problem body leave the charge unknown.
@@ -164,6 +187,9 @@ class RedactApiError(Exception):
         if self.status_code is None or self.status_code < 400 or self.code == "MODEIO_OPERATION_TIMEOUT":
             return False
         return not self.code.startswith("HTTP_")
+
+
+RedactApiError = ModeIOApiError
 
 
 @dataclass(frozen=True)
@@ -245,7 +271,7 @@ class UrllibTransport:
 
 @dataclass(frozen=True)
 class Operation:
-    """Absolute deadline of one create -> poll -> download call; never stored on the client."""
+    """Absolute deadline of one API call or create -> poll -> download run; never stored on the client."""
 
     deadline_at: float
     deadline_seconds: int
@@ -264,6 +290,15 @@ class CompletedOutput:
     output_file: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class AssessmentOutput:
+    """Synchronous assessment response body plus the ``X-Request-Id`` header."""
+
+    assessment_id: str
+    result: dict[str, Any]
+    request_id: str
+
+
 def decode_json(body: bytes) -> Any:
     try:
         return json.loads(body.decode("utf-8"))
@@ -276,19 +311,24 @@ def problem_from_response(response: HttpResponse) -> Problem:
     if isinstance(body, dict) and isinstance(body.get("code"), str) and isinstance(body.get("detail"), str):
         return body
     return make_problem(
-        f"HTTP_{response.status}", f"ModeIO API 返回 HTTP {response.status}。", response.status, retryable=response.status >= 500
+        f"HTTP_{response.status}",
+        f"ModeIO API 返回 HTTP {response.status}。",
+        response.status,
+        request_id=response.header("X-Request-Id"),
+        retryable=response.status >= 500,
     )
 
 
-def response_error(response: HttpResponse, job: Mapping[str, Any] | None = None) -> RedactApiError:
-    return RedactApiError(problem_from_response(response), response.status, job)
+def response_error(response: HttpResponse, job: Mapping[str, Any] | None = None) -> ModeIOApiError:
+    return ModeIOApiError(problem_from_response(response), response.status, job)
 
 
 def parse_json_object(response: HttpResponse, job: Mapping[str, Any] | None = None) -> Job:
     value = decode_json(response.body)
     if not isinstance(value, dict):
-        problem = make_problem("INVALID_JSON_RESPONSE", "ModeIO API 返回了无法解析的 JSON 对象。", 502, retryable=True)
-        raise RedactApiError(problem, response.status, job)
+        request_id = response.header("X-Request-Id")
+        problem = make_problem("INVALID_JSON_RESPONSE", "ModeIO API 返回了无法解析的 JSON 对象。", 502, request_id, retryable=True)
+        raise ModeIOApiError(problem, response.status, job)
     return value
 
 
@@ -307,14 +347,14 @@ def rate_limit_retry_after(
     retry_after = response.header("Retry-After").strip()
     if not re.fullmatch(r"[1-9][0-9]*", retry_after):
         detail = f"ModeIO API 的 {response.status} 响应缺少合法的整数 Retry-After。"
-        request_id = str(problem.get("request_id") or "")
-        raise RedactApiError(make_problem("INVALID_RATE_LIMIT_RESPONSE", detail, 502, request_id), response.status, job)
+        request_id = str(problem.get("request_id") or response.header("X-Request-Id") or "")
+        raise ModeIOApiError(make_problem("INVALID_RATE_LIMIT_RESPONSE", detail, 502, request_id), response.status, job)
     return int(retry_after)
 
 
-def invalid_job(job: Mapping[str, Any], detail: str) -> RedactApiError:
+def invalid_job(job: Mapping[str, Any], detail: str) -> ModeIOApiError:
     problem = make_problem("INVALID_JOB_RESPONSE", detail, 502, str(job.get("request_id") or ""), retryable=True)
-    return RedactApiError(problem, None, job)
+    return ModeIOApiError(problem, None, job)
 
 
 def terminal_problem(job: Mapping[str, Any]) -> Problem:
@@ -347,7 +387,25 @@ def multipart_body(boundary: str, request_payload: Mapping[str, Any], filename: 
     )
 
 
-class RedactClient:
+def _validate_assessment_body(assessment_id: str, body: Mapping[str, Any], request_id: str, http_status: int) -> None:
+    status = body.get("status")
+    if assessment_id in COMPLIANCE_ASSESSMENT_IDS:
+        if status not in COMPLIANCE_STATUSES:
+            problem = make_problem("INVALID_ASSESSMENT_RESPONSE", "ModeIO API 的合规评估响应缺少合法的 status。", 502, request_id)
+            raise ModeIOApiError(problem, http_status)
+        if status == "ok" and not isinstance(body.get("assessment"), dict):
+            problem = make_problem("INVALID_ASSESSMENT_RESPONSE", "ModeIO API 的合规评估响应缺少 assessment 对象。", 502, request_id)
+            raise ModeIOApiError(problem, http_status)
+        return
+    if assessment_id in SAFETY_ASSESSMENT_IDS:
+        if status != "ok" or body.get("verdict") not in SAFETY_VERDICTS:
+            problem = make_problem("INVALID_ASSESSMENT_RESPONSE", "ModeIO API 的安全评估响应缺少合法的 verdict。", 502, request_id)
+            raise ModeIOApiError(problem, http_status)
+        return
+    raise ValueError(f"Unknown assessment_id: {assessment_id}")
+
+
+class ModeIOClient:
     def __init__(
         self,
         base_url: str,
@@ -420,19 +478,52 @@ class RedactClient:
                 headers=headers,
                 body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                 operation=operation,
-                request_timeout=TEXT_REQUEST_TIMEOUT_SECONDS,
-                retry_codes=TEXT_RETRY_AFTER_CODES,
+                request_timeout=SYNC_REQUEST_TIMEOUT_SECONDS,
+                retry_codes=SYNC_RETRY_AFTER_CODES,
             )
         except OSError as error:
             detail = "没有收到 ModeIO API 的响应；请检查网络和 API 地址。"
-            raise RedactApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
+            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
         if response.status != 200:
             raise response_error(response)
         result = parse_json_object(response)
         if not isinstance(result.get("text"), str):
-            problem = make_problem("INVALID_TEXT_RESPONSE", "ModeIO API 的响应缺少脱敏后的 text。", 502, str(result.get("request_id") or ""))
-            raise RedactApiError(problem, response.status)
+            request_id = str(result.get("request_id") or response.header("X-Request-Id") or "")
+            problem = make_problem("INVALID_TEXT_RESPONSE", "ModeIO API 的响应缺少脱敏后的 text。", 502, request_id)
+            raise ModeIOApiError(problem, response.status)
         return result
+
+    def assess(
+        self,
+        assessment_id: str,
+        payload: Mapping[str, Any],
+        *,
+        operation: Operation,
+    ) -> AssessmentOutput:
+        """Call one of the four synchronous assessment endpoints; network failures are not retried."""
+        path = ASSESSMENT_PATHS.get(assessment_id)
+        if path is None:
+            raise ValueError(f"Unknown assessment_id: {assessment_id}")
+        headers = {**self._auth_headers(), "Content-Type": "application/json; charset=utf-8"}
+        try:
+            response = self._request(
+                "POST",
+                self._url(path),
+                headers=headers,
+                body=json.dumps(dict(payload), ensure_ascii=False).encode("utf-8"),
+                operation=operation,
+                request_timeout=SYNC_REQUEST_TIMEOUT_SECONDS,
+                retry_codes=SYNC_RETRY_AFTER_CODES,
+            )
+        except OSError as error:
+            detail = "没有收到 ModeIO API 的响应；请检查网络和 API 地址。"
+            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
+        if response.status != 200:
+            raise response_error(response)
+        result = parse_json_object(response)
+        request_id = response.header("X-Request-Id")
+        _validate_assessment_body(assessment_id, result, request_id, response.status)
+        return AssessmentOutput(assessment_id=assessment_id, result=result, request_id=request_id)
 
     def get_job(self, job_id: str, operation: Operation, job: Mapping[str, Any] | None = None) -> Job:
         url = self._url(f"v1/redactions/{quote(job_id, safe='')}")
@@ -440,13 +531,13 @@ class RedactClient:
             response = self._request("GET", url, headers=self._auth_headers(), body=None, operation=operation, job=job)
         except OSError as error:
             detail = "轮询 ModeIO API 失败；请使用已有 job_id 稍后查询。"
-            raise RedactApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True), None, job) from error
+            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True), None, job) from error
         if response.status != 200:
             raise response_error(response, job)
         return parse_json_object(response, job)
 
     def check_credentials(self, operation: Operation) -> None:
-        """Raise ``RedactApiError`` unless the address is a ModeIO API that accepts the key; nothing is created or charged.
+        """Raise ``ModeIOApiError`` unless the address is a ModeIO API that accepts the key; nothing is created or charged.
 
         Any unknown path on the API answers ``404 NOT_FOUND`` without checking a key, so a keyed 404 alone does not
         prove the address. The job route authenticates inside its handler: read without the key, it must answer
@@ -470,12 +561,12 @@ class RedactClient:
             return self._request("GET", url, headers=headers, body=None, operation=operation)
         except OSError as error:
             detail = "无法连接 ModeIO API；请检查网络和 API 地址。"
-            raise RedactApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
+            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
 
-    def _not_a_modeio_api(self, status: int) -> RedactApiError:
+    def _not_a_modeio_api(self, status: int) -> ModeIOApiError:
         """The address does not reach the ModeIO job route: another site, or a base URL with an extra path such as /v1."""
         detail = f"该地址下没有 ModeIO 的任务接口（HTTP {status}）；API 地址只填到域名，不要带 /v1 或其他路径。"
-        return RedactApiError(make_problem("NOT_A_MODEIO_API", detail, 502), status)
+        return ModeIOApiError(make_problem("NOT_A_MODEIO_API", detail, 502), status)
 
     def poll_until_terminal(self, initial_job: Mapping[str, Any], operation: Operation) -> Job | WaitTimeout:
         current = dict(initial_job)
@@ -496,7 +587,7 @@ class RedactClient:
                 return WaitTimeout(current, operation.deadline_seconds)
             try:
                 current = self.get_job(job_id, operation, current)
-            except RedactApiError as error:
+            except ModeIOApiError as error:
                 if error.status_code == 429 and error.code == RATE_LIMIT_CODE:
                     return WaitTimeout(current, operation.deadline_seconds)
                 raise
@@ -522,12 +613,12 @@ class RedactClient:
             raise self._output_too_large(job) from error
         except OSError as error:
             detail = "下载 ModeIO 脱敏结果失败；请使用已有 job_id 稍后重试。"
-            raise RedactApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True), None, job) from error
+            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True), None, job) from error
         if response.status != 200:
             raise response_error(response, job)
         if not response.body:
             problem = make_problem("EMPTY_OUTPUT_FILE", "ModeIO API 返回了空的脱敏文件。", 502, str(job.get("request_id") or ""), True)
-            raise RedactApiError(problem, None, job)
+            raise ModeIOApiError(problem, None, job)
         if len(response.body) != size:
             raise invalid_job(job, "下载的脱敏文件大小与 output_file.size_bytes 不一致。")
         return CompletedOutput(dict(job), response.body, output_file)
@@ -538,7 +629,7 @@ class RedactClient:
         if isinstance(job, WaitTimeout):
             return job
         if job.get("status") != "completed":
-            raise RedactApiError(terminal_problem(job), None, job)
+            raise ModeIOApiError(terminal_problem(job), None, job)
         return self.download(job, operation)
 
     def _create(self, body: bytes, content_type: str, idempotency_key: str, operation: Operation) -> Job:
@@ -555,7 +646,7 @@ class RedactClient:
                     self._sleep_within_budget(CREATE_RETRY_DELAY_SECONDS, operation)
                     continue
                 detail = "无法连接 ModeIO API；请检查网络和 API 地址。"
-                raise RedactApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
+                raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
             if response.status != 202:
                 raise response_error(response)
             return parse_json_object(response)
@@ -600,11 +691,14 @@ class RedactClient:
         return {"Authorization": f"Bearer {self._api_key}"}
 
     @staticmethod
-    def _operation_timeout(job: Mapping[str, Any] | None) -> RedactApiError:
+    def _operation_timeout(job: Mapping[str, Any] | None) -> ModeIOApiError:
         problem = make_problem("MODEIO_OPERATION_TIMEOUT", "ModeIO API 操作超过总等待预算。", 408, retryable=True)
-        return RedactApiError(problem, 408, job)
+        return ModeIOApiError(problem, 408, job)
 
     @staticmethod
-    def _output_too_large(job: Mapping[str, Any]) -> RedactApiError:
+    def _output_too_large(job: Mapping[str, Any]) -> ModeIOApiError:
         detail = f"脱敏文件超过 adapter 的 {MAX_OUTPUT_BYTES // (1024 * 1024)}MB 输出上限。"
-        return RedactApiError(make_problem("OUTPUT_TOO_LARGE", detail, 502, str(job.get("request_id") or "")), None, job)
+        return ModeIOApiError(make_problem("OUTPUT_TOO_LARGE", detail, 502, str(job.get("request_id") or "")), None, job)
+
+
+RedactClient = ModeIOClient

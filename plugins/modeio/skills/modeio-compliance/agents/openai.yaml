@@ -1,0 +1,3 @@
+interface:
+  display_name: "ModeIO 合规评估"
+  short_description: "用 ModeIO 评估业务场景的本地合规与跨境数据传输合规风险，输出发现项与建议"

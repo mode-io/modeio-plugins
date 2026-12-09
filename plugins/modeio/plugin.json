@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "modeio",
+  "version": "0.2.0",
+  "description": "用 ModeIO 完成文档与文字脱敏、本地与跨境合规评估，以及内容与指令安全评估",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "ModeIO",
+        "shortDescription": "用 ModeIO 完成文档与文字脱敏、本地与跨境合规评估，以及内容与指令安全评估",
+        "developerName": "ModeIO",
+        "category": "Productivity",
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/icon.svg"
+      }
+    }
+  }
+}

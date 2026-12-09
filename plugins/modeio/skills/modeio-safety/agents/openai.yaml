@@ -1,0 +1,3 @@
+interface:
+  display_name: "ModeIO 安全评估"
+  short_description: "用 ModeIO 评估文本内容安全与 Agent 指令安全，识别有害内容、注入和越权风险"
