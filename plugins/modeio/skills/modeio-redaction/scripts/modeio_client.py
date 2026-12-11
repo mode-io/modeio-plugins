@@ -467,7 +467,7 @@ class ModeIOClient:
         policy: Mapping[str, Any] | None = None,
         redaction_style: str | None = None,
     ) -> dict[str, Any]:
-        """``POST /v1/redactions/text``: the redacted ``text`` with counts and billing, in one answer; no job is created.
+        """``POST /v1/redactions/text``: the redacted ``text`` with counts, usage and billing, in one answer; no job is created.
 
         A network failure is not retried: the request may have been processed and charged, and there is no job to fetch.
         """
@@ -527,7 +527,7 @@ class ModeIOClient:
         if response.status != 200:
             raise response_error(response)
         result = parse_json_object(response)
-        request_id = response.header("X-Request-Id")
+        request_id = str(result.get("request_id") or response.header("X-Request-Id") or "")
         _validate_assessment_body(assessment_id, result, request_id, response.status)
         return AssessmentOutput(assessment_id=assessment_id, result=result, request_id=request_id)
 

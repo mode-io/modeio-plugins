@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "modeio",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "用 ModeIO 完成文档、图片、表格与文字脱敏、本地与跨境合规评估，以及内容与指令安全评估",
   "extensions": {
     "com.openai": {

@@ -132,6 +132,9 @@ BUSY_CODES = {
 }
 
 
+PRESERVE_NONE_FIELDS = frozenset({"billing"})
+
+
 class Outcome(Exception):
     """A finished run: ``output`` is the JSON object printed on stdout."""
 
@@ -139,7 +142,7 @@ class Outcome(Exception):
         self.output = {
             "status": status,
             "user_message": user_message,
-            **{k: v for k, v in fields.items() if v is not None},
+            **{k: v for k, v in fields.items() if v is not None or k in PRESERVE_NONE_FIELDS},
         }
         super().__init__(user_message)
 
@@ -274,10 +277,12 @@ def summary_sentence(job: Mapping[str, Any]) -> str:
 
 
 def billing_sentence(record: Mapping[str, Any]) -> str:
+    usage = record.get("usage")
     billing = record.get("billing")
     if not isinstance(billing, dict) or billing.get("amount") is None:
         return ""
-    quantity, unit = billing.get("quantity"), BILLING_UNITS.get(str(billing.get("unit")))
+    quantity = usage.get("quantity") if isinstance(usage, dict) else None
+    unit = BILLING_UNITS.get(str(usage.get("unit"))) if isinstance(usage, dict) else None
     basis = f"按 {quantity} {unit}" if isinstance(quantity, int) and unit else ""
     return f"本次{basis}扣费 {billing['amount']} {billing.get('currency') or ''}".rstrip() + "。"
 
@@ -295,6 +300,7 @@ def job_fields(job: Mapping[str, Any]) -> dict[str, Any]:
         "redaction_count",
         "detected_categories",
         "category_counts",
+        "usage",
         "billing",
     )
 
@@ -582,7 +588,7 @@ def redact(
             result = client.redact_text(text, operation=operation, policy=policy, redaction_style=style)
         except ModeIOApiError as error:
             raise text_failure(error, base_url) from error
-        fields = pick(result, "request_id", "redaction_count", "detected_categories", "category_counts", "billing")
+        fields = pick(result, "request_id", "redaction_count", "detected_categories", "category_counts", "usage", "billing")
         return completed_text(result["text"], result, fields, output_dir or Path.cwd())
     try:
         if resume_job_id:
@@ -717,18 +723,22 @@ def assess(
         raise assessment_failure(error, base_url) from error
     result = output.result
     if assessment_id.startswith("compliance-"):
-        message = _compliance_user_message(result)
+        message = join_sentences(_compliance_user_message(result), billing_sentence(result))
         return Outcome(
             "completed",
             message,
             assessment_id=assessment_id,
             assessment_status=result.get("status"),
             request_id=output.request_id or None,
+            **pick(result, "usage", "billing"),
             result=result,
         ).output
     verdict = str(result.get("verdict") or "")
     reason = str(result.get("reason") or "")
-    message = join_sentences(f"安全评估结论：{verdict}。{reason}", SAFETY_DISCLAIMER)
+    message = join_sentences(
+        join_sentences(f"安全评估结论：{verdict}。{reason}", SAFETY_DISCLAIMER),
+        billing_sentence(result),
+    )
     return Outcome(
         "completed",
         message,
@@ -736,6 +746,7 @@ def assess(
         assessment_status=result.get("status"),
         verdict=verdict,
         request_id=output.request_id or None,
+        **pick(result, "usage", "billing"),
         result=result,
     ).output
 
