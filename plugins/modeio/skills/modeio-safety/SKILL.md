@@ -32,7 +32,7 @@ compatibility: 需要 Python 3（只用标准库）、读写本地文件、运�
 
 ## 首次接入
 
-API Key 默认不经过对话。收到 `setup_required` 时，把 `user_message` 连同 `setup_command` 原样交给用户在其终端运行（或设置环境变量 `MODEIO_API_KEY`）。
+API Key 默认不经过对话。收到 `setup_required` 时，把 `user_message` 连同 `setup_command` 原样交给用户在其终端运行（或设置环境变量 `MODEIO_CN_API_KEY`）。
 
 只有用户没有终端或明确选择在对话里提供 Key 时，先用一句话告知该 Key 会留在本次对话记录中、之后可在控制台「API Keys」页面换新，再经标准输入保存，并在回复中只确认已保存、不复述 Key：
 
@@ -40,4 +40,4 @@ API Key 默认不经过对话。收到 `setup_required` 时，把 `user_message`
 printf '%s' '<API Key>' | python3 scripts/modeio.py setup --key-stdin
 ```
 
-凭证保存在 `~/.modeio/credentials.json`，与 ModeIO 其他 Skill 共用。
+本包连接 `https://112.74.87.169`。中国大陆版三个 Skill 共用 `~/.modeio/cn.json` 中的凭证。

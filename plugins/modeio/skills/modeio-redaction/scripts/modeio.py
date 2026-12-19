@@ -40,6 +40,8 @@ sys.path.insert(0, str(_CLIENT_DIR))
 
 from modeio_client import (  # noqa: E402
     BUILT_IN_CATEGORIES,
+    BUILT_IN_LABELS,
+    DEFAULT_BASE_URL,
     FILE_TYPES,
     MAX_INPUT_BYTES,
     MAX_SYNC_TEXT_CHARS,
@@ -55,11 +57,8 @@ from modeio_client import (  # noqa: E402
     redacted_name,
 )
 
-API_KEY_ENV = "MODEIO_API_KEY"
-# The ModeIO API this package talks to. MODEIO_API_BASE_URL overrides it for development, tests and other environments;
-# changing it means a new package (adapter-contract.md, 当前实现).
-DEFAULT_BASE_URL = "https://112.74.87.169"
-BASE_URL_ENV = "MODEIO_API_BASE_URL"
+API_KEY_ENV = "MODEIO_CN_API_KEY"
+BASE_URL_ENV = "MODEIO_CN_API_BASE_URL"
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # One run waits at most this long, under the two-minute command limit common to agent hosts; --resume continues.
 WAIT_SECONDS = 100
@@ -68,34 +67,12 @@ SETUP_WAIT_SECONDS = 20
 INLINE_TEXT_LIMIT = 20_000
 EXIT_CODES = {"completed": 0, "saved": 0, "error": 1, "setup_required": 2, "pending": 3}
 WHERE_TO_FIND_KEY = "API Key 在 ModeIO 控制台的「API Keys」页面创建"
-CATEGORY_LABELS = {
-    "email": "邮箱",
-    "phone": "电话号码",
-    "id_number": "证件号",
-    "bank_card": "银行卡号",
-    "credential": "密码或密钥",
-    "person_name": "人名",
-    "address": "地址",
-    "org": "机构名称",
-    "social_account": "社交账号",
-    "network_address": "网络地址",
-    "property_id": "车牌与权属证号",
-    "custom_term": "自定义词条",
-}
+CATEGORY_LABELS = {**BUILT_IN_LABELS, "custom_term": "自定义词条"}
 SUPPORTED = "能脱敏 .txt、.md、.docx、.pptx、.pdf、.png、.jpg/.jpeg、.webp、.csv 和 .xlsx 文件，或直接粘贴的文字"
 UNSUPPORTED_ADVICE = "可以把内容另存为受支持的格式再脱敏，或者把要脱敏的文字直接发过来。"
 UNKNOWN_SUBMISSION = (
     "请先到 ModeIO 控制台的「脱敏任务」页面确认：已有这次的任务，就用 --resume <任务 ID> 取回结果；没有，再重新运行。"
     "已提交时直接重新运行会新建任务并再次扣费。"
-)
-# Text redaction has no job: a request that got no answer cannot be fetched again, and whether it was charged is unknown.
-TEXT_CHARGE_UNKNOWN = (
-    "这次没有拿到脱敏结果，ModeIO 是否已经处理并扣费无法确定，可以在 ModeIO 控制台的「用量」页面查看。"
-    "再运行一次会重新脱敏，成功时按这一次扣费。"
-)
-ASSESSMENT_CHARGE_UNKNOWN = (
-    "这次没有拿到评估结果，ModeIO 是否已经处理并扣费无法确定，可以在 ModeIO 控制台的「用量」页面查看。"
-    "再运行一次会重新评估，成功时按这一次扣费。"
 )
 COMPLIANCE_DISCLAIMER = "以上评估由模型辅助生成，仅供参考，不构成法律意见、认证或审批；法规依据未经独立核验，可更换法域或法规重新评估。"
 SAFETY_DISCLAIMER = "以上评估由模型辅助生成，仅供参考；平台不阻断或执行任何操作（enforced 为 false）。"
@@ -107,10 +84,11 @@ ASSESSMENT_ENDPOINT_TO_SKILL = {
     "/v1/redactions/text": "modeio-redaction（redact -）",
 }
 RESULT_LIMITS = "脱敏不可撤销；ModeIO 不保证找出每一处敏感信息，外发前请再检查一遍。"
-# What a copy of a .docx, .pptx or .pdf file contains, by output_format.
+# Describe visible content in the delivered copy.
 DOCUMENT_OUTPUT_NOTES = {
-    "markdown": "副本是 Markdown，保留文字、标题、列表和表格，图片和链接不在副本里。",
-    "pdf": "副本是 PDF，每页转成图片后涂黑，原文件的批注、修订、链接和附件不在副本里。",
+    "markdown": "副本是 Markdown，仅含从可见页面识别并脱敏的文字，可能有漏字或顺序变化。",
+    "pptx": "副本是 PPTX，每页只有一张涂黑后的图片，文字不可编辑。",
+    "pdf": "副本是 PDF，每页只有一张涂黑后的图片。",
     "image": "副本是像素涂黑后的图片，原图元数据已剥离；非文字内容（人像、印章、签名等）原样保留。",
     "csv": "副本是脱敏后的 UTF-8 CSV，保留原表行列结构。",
     "xlsx": "副本是新建的 Excel 工作簿（仅含脱敏后的可见纯值），原文件的公式、隐藏表/行列、批注和元数据不在副本里。",
@@ -148,7 +126,7 @@ class Outcome(Exception):
 
 
 def credentials_path() -> Path:
-    return Path.home() / ".modeio" / "credentials.json"
+    return Path.home() / ".modeio" / "cn.json"
 
 
 def read_saved_key(path: Path) -> str:
@@ -176,32 +154,26 @@ def write_credentials(path: Path, api_key: str) -> None:
             temporary.unlink()
 
 
-def base_url_problem(base_url: str) -> str | None:
-    """Why ``base_url`` cannot be used; ``None`` when it can."""
-    try:
-        parsed = urlparse(base_url)
-        embedded = parsed.username or parsed.password or parsed.query or parsed.fragment
-        hostname = parsed.hostname
-    except ValueError:
-        return "不是有效的网址。"
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return "必须是完整的 https 网址。"
-    if embedded:
-        return "不能带账号、密码、查询参数或 # 片段。"
-    if parsed.scheme == "http" and hostname not in LOOPBACK_HOSTS:
-        return "必须使用 https，只有本机地址可以使用 http。"
-    return None
-
-
 def api_base_url(environ: Mapping[str, str]) -> str:
-    """The built-in address unless MODEIO_API_BASE_URL replaces it; an unusable replacement stops the run."""
-    base_url = environ.get(BASE_URL_ENV, "").strip()
-    if not base_url:
+    """Allow only the Mainland China origin and local test servers."""
+    value = environ.get(BASE_URL_ENV, "").strip().rstrip("/")
+    if not value or value == DEFAULT_BASE_URL:
         return DEFAULT_BASE_URL
-    if problem := base_url_problem(base_url):
-        message = f"环境变量 {BASE_URL_ENV} 的值不能使用：{problem}改正或删除这个变量后再运行。"
-        raise Outcome("error", message, code="MODEIO_API_BASE_URL_INVALID")
-    return base_url
+    try:
+        parsed = urlparse(value)
+        if (
+            parsed.scheme in {"http", "https"}
+            and parsed.hostname in LOOPBACK_HOSTS
+            and parsed.port != 0
+            and parsed.username is None
+            and parsed.password is None
+            and not (parsed.path or parsed.params or parsed.query or parsed.fragment)
+        ):
+            return value
+    except ValueError:
+        pass
+    message = f"请删除环境变量 {BASE_URL_ENV} 以使用中国大陆服务 {DEFAULT_BASE_URL}。开发测试仅允许本机地址。"
+    raise Outcome("error", message, code="MODEIO_API_BASE_URL_INVALID")
 
 
 def check_network(base_url: str) -> str:
@@ -288,6 +260,8 @@ def billing_sentence(record: Mapping[str, Any]) -> str:
 
 
 def output_note(job: Mapping[str, Any]) -> str:
+    if job.get("input_type") in {"csv", "xlsx"} and job.get("output_format") == "markdown":
+        return "副本是 Markdown，包含脱敏后的表格文字。"
     return DOCUMENT_OUTPUT_NOTES.get(str(job.get("output_format")), "") if job.get("input_type") in DOCUMENT_TYPES else ""
 
 
@@ -369,10 +343,13 @@ def completed_file(result: CompletedOutput, input_path: Path, output_dir: Path) 
         return redacted_name(input_path.name, result.output_file, marker)
 
     destination = save_copy(result.content, output_dir, name, result.job)
-    message = (
-        f"已生成脱敏副本：{destination}。{output_note(result.job)}{summary_sentence(result.job)}"
-        f"原文件没有改动。{RESULT_LIMITS}{billing_sentence(result.job)}"
-    )
+    if result.job.get("output_format") == "json":
+        message = f"已保存检测报告到 {destination}。原文件未脱敏。{billing_sentence(result.job)}"
+    else:
+        message = (
+            f"已生成脱敏副本：{destination}。{output_note(result.job)}{summary_sentence(result.job)}"
+            f"原文件没有改动。{RESULT_LIMITS}{billing_sentence(result.job)}"
+        )
     return Outcome("completed", message, output_path=str(destination), **job_fields(result.job)).output
 
 
@@ -453,11 +430,8 @@ def failure(error: ModeIOApiError, base_url: str, resume: Callable[[str], str] |
     elif code == "QUEUE_TIMEOUT":
         message = "ModeIO 这次没能及时处理，没有生成脱敏副本。可以再运行一次，会新建一个任务并按新任务计费。"
     elif code == "INSUFFICIENT_BALANCE" and job.get("status") == "failed":
-        # Page-billed outputs (PDF and image) check the balance against page count before processing; the job ends uncharged.
         message = join_sentences(
-            f"ModeIO 没有处理这个文件：{detail}",
-            "这次没有扣费。可以在 ModeIO 控制台充值后重新运行同一条命令，"
-            "或者加上 --output-format markdown 改要 Markdown 副本，按字符计费，通常便宜得多。",
+            f"ModeIO 没有处理这个文件：{detail}", "这次没有扣费。可以在 ModeIO 控制台充值后重新运行同一条命令。"
         )
     elif job.get("status") == "failed":
         message = join_sentences(
@@ -482,7 +456,7 @@ def failure(error: ModeIOApiError, base_url: str, resume: Callable[[str], str] |
     return Outcome("error", message, **fields)
 
 
-def _sync_failure(error: ModeIOApiError, base_url: str, *, action: str, unknown_charge: str) -> Outcome:
+def sync_failure(error: ModeIOApiError, base_url: str, action: str) -> Outcome:
     """A synchronous request has no job: say there is no result, and whether it was charged as far as is known.
 
     A Problem from the API means it refused or failed the request, which the contract never charges.
@@ -504,6 +478,10 @@ def _sync_failure(error: ModeIOApiError, base_url: str, *, action: str, unknown_
             )
         else:
             reason = f"ModeIO 的响应出错（{code}）：{detail}"
+        unknown_charge = (
+            f"这次没有拿到{action}结果，ModeIO 是否已经处理并扣费无法确定，可以在 ModeIO 控制台的「用量」页面查看。"
+            f"再运行一次会重新{action}，成功时按这一次扣费。"
+        )
         return Outcome("error", join_sentences(reason, unknown_charge), **fields)
     if code == "INSUFFICIENT_BALANCE":
         message = "ModeIO 账户余额不足，这次没有扣费。请在 ModeIO 控制台充值后再试。"
@@ -514,23 +492,15 @@ def _sync_failure(error: ModeIOApiError, base_url: str, *, action: str, unknown_
     elif code in {"VALIDATION_FAILED", "PAYLOAD_TOO_LARGE"}:
         message = join_sentences(f"ModeIO 拒绝了这次请求：{detail}", "这次没有扣费。")
     elif code == "MODEL_OUTPUT_INVALID":
-        message = join_sentences(f"ModeIO 没能生成有效的评估结果：{detail}", "这次没有扣费，可调整表述后再试。")
+        message = join_sentences(f"ModeIO 没能生成有效的{action}结果：{detail}", "这次没有扣费，可调整表述后再试。")
     elif code == "MODEL_TIMEOUT":
-        message = join_sentences(f"ModeIO 评估超时：{detail}", "这次没有扣费，请稍后再试。")
+        message = join_sentences(f"ModeIO {action}超时：{detail}", "这次没有扣费，请稍后再试。")
     else:
         request = f"把请求编号 {fields['request_id']} 发给 ModeIO 支持" if fields.get("request_id") else "联系 ModeIO 支持"
         message = join_sentences(
             f"ModeIO 这次没能完成{action}（{code}）：{detail}", f"这次没有扣费，可以再运行一次；仍然失败时{request}。"
         )
     return Outcome("error", message, **fields)
-
-
-def text_failure(error: ModeIOApiError, base_url: str) -> Outcome:
-    return _sync_failure(error, base_url, action="脱敏", unknown_charge=TEXT_CHARGE_UNKNOWN)
-
-
-def assessment_failure(error: ModeIOApiError, base_url: str) -> Outcome:
-    return _sync_failure(error, base_url, action="评估", unknown_charge=ASSESSMENT_CHARGE_UNKNOWN)
 
 
 def read_text(stdin: Any) -> str:
@@ -541,10 +511,16 @@ def read_text(stdin: Any) -> str:
     return text
 
 
-def policy_from(categories: list[str] | None, custom_terms: list[str] | None) -> dict[str, Any] | None:
+def policy_from(
+    categories: list[str] | None,
+    custom_terms: list[str] | None,
+    include_linked_regions: bool | None = None,
+) -> dict[str, Any] | None:
     policy: dict[str, Any] = {}
     if categories is not None:
         policy["enabled_categories"] = categories
+    if include_linked_regions is not None:
+        policy["include_linked_regions"] = include_linked_regions
     terms = [term.strip() for term in custom_terms or [] if term.strip()]
     if terms:
         policy["custom_terms"] = list(dict.fromkeys(terms))
@@ -557,7 +533,9 @@ def redact(
     output_dir: Path | None = None,
     output_format: str | None = None,
     style: str | None = None,
+    detect: bool = False,
     categories: list[str] | None = None,
+    include_linked_regions: bool | None = None,
     custom_terms: list[str] | None = None,
     resume_job_id: str | None = None,
     stdin: Any = None,
@@ -568,26 +546,39 @@ def redact(
     clock: Callable[[], float] = time.monotonic,
     wait_seconds: int = WAIT_SECONDS,
 ) -> dict[str, Any]:
-    """Redact the file ``source``, or stdin text when ``source`` is "-", or continue ``resume_job_id`` without submitting.
+    """Scan or redact the file ``source``, or stdin text when ``source`` is "-", or continue ``resume_job_id`` without submitting.
 
-    Text up to ``MAX_SYNC_TEXT_CHARS`` is redacted in one request with no job; longer text is submitted as a .txt file job.
+    Text up to ``MAX_SYNC_TEXT_CHARS`` is handled in one request. Only redaction can submit longer text as a .txt job.
     """
     is_text = source == "-"
     input_path = Path(source)
+    if detect and (not is_text or style or resume_job_id):
+        message = "--detect 只用于从标准输入检测文字，不能指定 --style 或恢复任务。检测文件请用 --output-format json。"
+        raise Outcome("error", message, code="INVALID_ARGUMENTS")
     if is_text and output_format:
-        message = "粘贴的文字总是返回文字；--output-format 只用于 .docx、.pptx 和 .pdf 文件。"
+        message = "--output-format 只用于文件。检测粘贴的文字请用 --detect。"
         raise Outcome("error", message, code="INVALID_ARGUMENTS")
     mime_type = None if is_text or resume_job_id else classify_input(input_path)
     text = None if not is_text or resume_job_id else read_text(stdin if stdin is not None else sys.stdin)
     api_key, base_url = load_config(environ, credentials or credentials_path())
     client = ModeIOClient(base_url, api_key, transport=transport, sleeper=sleeper, clock=clock)
     operation = client.start_operation(wait_seconds)
-    policy = policy_from(categories, custom_terms)
+    policy = policy_from(categories, custom_terms, include_linked_regions)
+    if detect and text is not None:
+        if len(text) > MAX_SYNC_TEXT_CHARS:
+            message = "同步检测最多支持 15,000 个字符。请保存为 .txt 文件并指定 --output-format json。"
+            raise Outcome("error", message, code="PAYLOAD_TOO_LARGE")
+        try:
+            report = client.detect_text(text, operation=operation, policy=policy)
+        except ModeIOApiError as error:
+            raise sync_failure(error, base_url, "检测") from error
+        message = f"检测到 {len(report['findings'])} 处命中。原文未修改。{billing_sentence(report)}"
+        return Outcome("completed", message, **report).output
     if text is not None and len(text) <= MAX_SYNC_TEXT_CHARS:
         try:
             result = client.redact_text(text, operation=operation, policy=policy, redaction_style=style)
         except ModeIOApiError as error:
-            raise text_failure(error, base_url) from error
+            raise sync_failure(error, base_url, "脱敏") from error
         fields = pick(result, "request_id", "redaction_count", "detected_categories", "category_counts", "usage", "billing")
         return completed_text(result["text"], result, fields, output_dir or Path.cwd())
     try:
@@ -720,7 +711,7 @@ def assess(
     try:
         output = client.assess(assessment_id, payload, operation=operation)
     except ModeIOApiError as error:
-        raise assessment_failure(error, base_url) from error
+        raise sync_failure(error, base_url, "评估") from error
     result = output.result
     if assessment_id.startswith("compliance-"):
         message = join_sentences(_compliance_user_message(result), billing_sentence(result))
@@ -825,17 +816,17 @@ class JsonArgumentParser(argparse.ArgumentParser):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = JsonArgumentParser(
-        description="ModeIO CLI：脱敏、合规评估与安全评估。每次运行打印一个 JSON；status 是下一步，user_message 是要告诉用户的话。",
+        description="ModeIO CLI 提供检测、脱敏、合规评估与安全评估。每次运行打印一个 JSON；status 是下一步，user_message 是要告诉用户的话。",
         epilog="退出码：0 completed 或 saved，1 error，2 setup_required，3 pending。",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
     redact_parser = commands.add_parser(
         "redact",
-        help="脱敏一个文件或一段文字",
+        help="检测或脱敏一个文件或一段文字",
         description=(
-            "脱敏一个本地文件，或经标准输入传入的文字。文件的脱敏副本保存为 <原文件名去掉扩展名>.redacted.<输出扩展名>，"
-            "原文件不变；同名副本已存在且内容不同时改用 .redacted-2 等编号，从不覆盖。"
+            "检测或脱敏本地文件，或从标准输入读取文字。文件副本保存为 <名称>.redacted.<扩展名>，"
+            "检测报告保存为 <名称>.detections.json。原文件不变，重名时自动编号。"
         ),
     )
     redact_parser.add_argument(
@@ -843,30 +834,35 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="文件|-",
         help=".txt、.md、.docx、.pptx、.pdf、.png、.jpg/.jpeg、.webp、.csv 或 .xlsx 文件，不超过 10 MB；传 - 表示从标准输入读取文字",
     )
+    redact_parser.add_argument("--detect", action="store_true", help="仅检测标准输入的文字，返回类别和字符位置")
     redact_parser.add_argument("--output-dir", type=Path, default=None, help="副本保存目录，默认是原文件所在目录")
     redact_parser.add_argument(
         "--output-format",
         choices=OUTPUT_FORMATS,
         default=None,
         help=(
-            "按输入类型选择副本格式：.docx/.pptx/.pdf 可选 markdown（默认）或 pdf；图片可选 image（默认）或 markdown；"
-            ".csv 可选 csv（默认）或 markdown；.xlsx 可选 markdown（默认）或 xlsx；.txt 与 .md 总是输出同类型文字"
+            ".docx/.pptx/.pdf 默认 markdown，图片默认 image。四者均可选 markdown、pdf、pptx 或 json，按页计费。"
+            ".txt/.md 保留原格式，也可选 json。json 仅生成检测报告。"
+            ".csv 可选 csv（默认）或 markdown，.xlsx 可选 markdown（默认）或 xlsx。"
         ),
     )
     redact_parser.add_argument(
         "--categories",
         type=category_list,
         default=None,
-        help=f"只遮盖这些类别，逗号分隔：{','.join(BUILT_IN_CATEGORIES)}；默认全部",
+        help=f"只匹配这些类别，逗号分隔：{','.join(BUILT_IN_CATEGORIES)}；留空使用默认范围",
     )
     redact_parser.add_argument(
-        "--custom-term", action="append", default=None, metavar="词条", help="额外要遮盖的词，比如项目代号；可重复"
+        "--include-linked-regions", action=argparse.BooleanOptionalAction, default=None, help="同时选择同址地区，需选择 street_address"
+    )
+    redact_parser.add_argument(
+        "--custom-term", action="append", default=None, metavar="词条", help="额外匹配的词，比如项目代号，可重复"
     )
     redact_parser.add_argument(
         "--style",
         choices=("block", "label"),
         default=None,
-        help="block（默认）把命中内容换成黑块；label 换成 [REDACTED:类别]，适用于文字、Markdown、CSV 和 XLSX 输出，不能与 pdf 或 image 一起用",
+        help="block（默认）把命中内容换成黑块；label 换成 [REDACTED:类别]，适用于文字、Markdown、CSV 和 XLSX 输出，不能与 pdf、pptx、image 或 json 一起用",
     )
     redact_parser.add_argument(
         "--resume", metavar="JOB_ID", default=None, help="继续等待并取回已提交的任务，不重新提交"
@@ -901,7 +897,7 @@ def build_parser() -> argparse.ArgumentParser:
         "setup",
         help="验证并保存 API Key",
         description=(
-            "向 ModeIO 验证 API Key，通过后保存到 ~/.modeio/credentials.json（仅本人可读）。"
+            "向 ModeIO 验证 API Key，通过后保存到 ~/.modeio/cn.json（仅本人可读）。"
             "用户在自己的终端里直接运行时提示输入，Key 不经过对话；--key-stdin 只用于用户选择在对话里提供 Key 的情况。"
             f"环境变量 {API_KEY_ENV} 优先于保存的 Key。"
         ),
@@ -939,8 +935,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.source,
                 output_dir=args.output_dir,
                 output_format=args.output_format,
+                detect=args.detect,
                 style=args.style,
                 categories=args.categories,
+                include_linked_regions=args.include_linked_regions,
                 custom_terms=args.custom_term,
                 resume_job_id=args.resume,
             )

@@ -1,9 +1,7 @@
 """ModeIO Public API client shared by the Dify plugin and ModeIO Agent Skills.
 
 The packaging scripts copy this module next to each adapter entry point, so every distributable
-is standalone. Standard library only: redaction (synchronous text and file jobs) and the four
-synchronous assessment endpoints follow docs/contracts/redact-api.md, docs/designs/assessments.md
-and docs/contracts/adapter-contract.md.
+is standalone. The API contract is packages/contracts/openapi.yaml.
 """
 
 from __future__ import annotations
@@ -21,6 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+DEFAULT_BASE_URL = "https://112.74.87.169"
 DEFAULT_DEADLINE_SECONDS = 270
 REQUEST_TIMEOUT_SECONDS = 30
 # The API waits up to 60 seconds for a synchronous text redaction or assessment; the client waits a little longer.
@@ -51,20 +50,86 @@ SYNC_RETRY_AFTER_CODES: dict[int, frozenset[str]] = {
 TEXT_RETRY_AFTER_CODES = SYNC_RETRY_AFTER_CODES
 PENDING_STATUSES = frozenset({"queued", "processing"})
 TERMINAL_STATUSES = frozenset({"completed", "failed", "unsupported", "expired"})
-# openapi BuiltInRedactionCategory; omitting policy.enabled_categories enables all of them.
-BUILT_IN_CATEGORIES = (
-    "email",
-    "phone",
-    "id_number",
-    "bank_card",
-    "credential",
-    "person_name",
-    "address",
-    "org",
-    "social_account",
-    "network_address",
-    "property_id",
-)
+# Generated category labels (npm run generate:redaction-categories).
+BUILT_IN_LABELS = {
+    "person_name": "姓名",
+    "national_id": "国民身份号码",
+    "passport": "护照号",
+    "visa_number": "签证号",
+    "driving_license": "驾驶证号",
+    "other_id": "其他个人证件号",
+    "birth_date": "出生日期",
+    "age": "年龄",
+    "employee_id": "员工号",
+    "student_id": "学号及校园卡号",
+    "customer_id": "客户及会员号",
+    "mobile": "手机",
+    "landline": "固话、传真及热线",
+    "email": "电子邮箱",
+    "social_account": "社交账号",
+    "street_address": "详细地址",
+    "region": "地区及片区",
+    "coordinates": "坐标",
+    "postal_code": "邮编",
+    "private_org_name": "企业及其他机构",
+    "public_org_name": "公共机构及学校",
+    "department": "具名内部部门",
+    "org_code": "机构登记及证券代码",
+    "tax_id": "税务编号",
+    "card_number": "支付卡号",
+    "bank_account": "银行账号",
+    "iban": "国际银行账号",
+    "bank_code": "银行识别码",
+    "amount": "普通交易金额",
+    "salary": "工资及奖金",
+    "transaction_id": "交易流水号",
+    "insurance_policy_number": "商业保单号",
+    "financial_account_id": "投资及托管账号",
+    "other_income": "其他收入",
+    "asset_value": "资产价值",
+    "license_plate": "车牌号",
+    "vin": "车架号",
+    "title_number": "权属证书号",
+    "asset_id": "内部资产号",
+    "contract_id": "合同号",
+    "order_number": "订单号",
+    "invoice_number": "发票号及代码",
+    "ticket_id": "工单号",
+    "tracking_number": "运单号",
+    "project_code": "项目名称及代号",
+    "internal_system": "具名业务系统及应用",
+    "ip_address": "IP 地址",
+    "domain": "独立域名",
+    "url": "完整网址",
+    "mac_address": "MAC 地址",
+    "device_serial": "设备序列号",
+    "imei": "移动设备识别码",
+    "hostname": "内部主机名",
+    "password": "密码及 PIN",
+    "api_key": "接口密钥",
+    "token": "访问及会话令牌",
+    "private_key": "私钥",
+    "other_credential": "辅助认证凭据",
+    "medical_record_number": "病历、住院及患者号",
+    "insurance_number": "社会医保号",
+    "diagnosis": "明确诊断",
+    "medication": "药名",
+    "medical_result": "医疗检测结果",
+    "health_condition": "病史及健康状况",
+    "minor_status": "明示未成年人身份",
+    "ethnicity": "明示族裔",
+    "religion": "明示宗教信仰",
+    "criminal_record": "刑事记录",
+    "sanctions_status": "制裁状态",
+    "trust_name": "信托名称",
+    "trust_id": "信托编号",
+    "trust_party_role": "信托当事人及关系",
+    "trust_distribution": "信托分配条件",
+    "border_crossing": "出入境事实",
+    "travel_itinerary": "具体出行计划及路线",
+    "location_history": "实际行踪",
+}
+BUILT_IN_CATEGORIES = tuple(BUILT_IN_LABELS)
 # A job id that never exists: GET on it answers 404 for a valid key and 401 for an invalid one, creating nothing.
 CREDENTIAL_PROBE_JOB_ID = "modeio-credential-check"
 # File types a file job accepts, by extension; the API decides the type from the file name and MIME type.
@@ -83,7 +148,7 @@ FILE_TYPES: dict[str, str] = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 # output_format of a file job (packages/contracts/redact-formats.json).
-OUTPUT_FORMATS = ("markdown", "pdf", "image", "csv", "xlsx")
+OUTPUT_FORMATS = ("markdown", "pptx", "json", "pdf", "image", "csv", "xlsx")
 
 # Public assessment endpoints and limits (packages/contracts/capability-catalog.ts & openapi.yaml).
 ASSESSMENT_PATHS: dict[str, str] = {
@@ -149,7 +214,10 @@ def redacted_name(input_name: str, output_file: Mapping[str, Any], marker: str =
 
     ``合同.docx`` becomes ``合同.redacted.md`` or ``合同.redacted.pdf``; ``notes.txt`` stays ``notes.redacted.txt``.
     """
-    return f"{PurePath(input_name).stem}{marker}{PurePath(str(output_file.get('filename') or '')).suffix}"
+    suffix = PurePath(str(output_file.get("filename") or "")).suffix
+    if suffix == ".json":
+        marker = marker.replace(".redacted", ".detections")
+    return f"{PurePath(input_name).stem}{marker}{suffix}"
 
 
 def pick(record: Mapping[str, Any], *fields: str) -> dict[str, Any]:
@@ -393,6 +461,29 @@ def multipart_body(boundary: str, request_payload: Mapping[str, Any], filename: 
     )
 
 
+def _valid_detection_report(body: Mapping[str, Any]) -> bool:
+    """Reject malformed positions or unexpected fields that could expose the source to the host."""
+    if body.keys() != {"request_id", "policy", "findings", "offset_unit", "detected_categories", "category_counts", "usage", "billing"}:
+        return False
+    if body["offset_unit"] != "unicode_code_point" or not isinstance(body["findings"], list):
+        return False
+    policy = body["policy"]
+    if not isinstance(policy, dict) or policy.keys() != {"source", "version", "enabled_categories", "custom_terms_count"}:
+        return False
+    for finding in body["findings"]:
+        if not isinstance(finding, dict) or finding.keys() != {"category", "ranges"}:
+            return False
+        if not isinstance(finding["category"], str) or not isinstance(finding["ranges"], list) or not finding["ranges"]:
+            return False
+        for span in finding["ranges"]:
+            if not isinstance(span, dict) or span.keys() != {"start", "end"}:
+                return False
+            start, end = span["start"], span["end"]
+            if type(start) is not int or type(end) is not int or not 0 <= start < end:
+                return False
+    return True
+
+
 def _validate_assessment_body(assessment_id: str, body: Mapping[str, Any], request_id: str, http_status: int) -> None:
     status = body.get("status")
     if assessment_id in COMPLIANCE_ASSESSMENT_IDS:
@@ -459,6 +550,40 @@ class ModeIOClient:
         body = multipart_body(boundary, payload, filename, mime_type, content)
         return self._create(body, f"multipart/form-data; boundary={boundary}", idempotency_key, operation)
 
+    def _post_sync(self, path: str, payload: Mapping[str, Any], operation: Operation) -> HttpResponse:
+        headers = {**self._auth_headers(), "Content-Type": "application/json; charset=utf-8"}
+        try:
+            response = self._request(
+                "POST",
+                self._url(path),
+                headers=headers,
+                body=json.dumps(dict(payload), ensure_ascii=False).encode("utf-8"),
+                operation=operation,
+                request_timeout=SYNC_REQUEST_TIMEOUT_SECONDS,
+                retry_codes=SYNC_RETRY_AFTER_CODES,
+            )
+        except OSError as error:
+            detail = "没有收到 ModeIO API 的响应；请检查网络和 API 地址。"
+            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
+        if response.status != 200:
+            raise response_error(response)
+        return response
+
+    def detect_text(
+        self, text: str, *, operation: Operation, policy: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Return positions relative to the original text. Never include a redaction style or a source-text echo."""
+        payload: dict[str, Any] = {"text": text}
+        if policy is not None:
+            payload["policy"] = dict(policy)
+        response = self._post_sync("v1/detections/text", payload, operation)
+        result = parse_json_object(response)
+        if not _valid_detection_report(result):
+            request_id = str(result.get("request_id") or response.header("X-Request-Id") or "")
+            problem = make_problem("INVALID_TEXT_RESPONSE", "ModeIO API 的位置报告无效。", 502, request_id)
+            raise ModeIOApiError(problem, response.status)
+        return result
+
     def redact_text(
         self,
         text: str,
@@ -476,22 +601,7 @@ class ModeIOClient:
             payload["policy"] = dict(policy)
         if redaction_style:
             payload["redaction_style"] = redaction_style
-        headers = {**self._auth_headers(), "Content-Type": "application/json; charset=utf-8"}
-        try:
-            response = self._request(
-                "POST",
-                self._url("v1/redactions/text"),
-                headers=headers,
-                body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                operation=operation,
-                request_timeout=SYNC_REQUEST_TIMEOUT_SECONDS,
-                retry_codes=SYNC_RETRY_AFTER_CODES,
-            )
-        except OSError as error:
-            detail = "没有收到 ModeIO API 的响应；请检查网络和 API 地址。"
-            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
-        if response.status != 200:
-            raise response_error(response)
+        response = self._post_sync("v1/redactions/text", payload, operation)
         result = parse_json_object(response)
         if not isinstance(result.get("text"), str):
             request_id = str(result.get("request_id") or response.header("X-Request-Id") or "")
@@ -510,22 +620,7 @@ class ModeIOClient:
         path = ASSESSMENT_PATHS.get(assessment_id)
         if path is None:
             raise ValueError(f"Unknown assessment_id: {assessment_id}")
-        headers = {**self._auth_headers(), "Content-Type": "application/json; charset=utf-8"}
-        try:
-            response = self._request(
-                "POST",
-                self._url(path),
-                headers=headers,
-                body=json.dumps(dict(payload), ensure_ascii=False).encode("utf-8"),
-                operation=operation,
-                request_timeout=SYNC_REQUEST_TIMEOUT_SECONDS,
-                retry_codes=SYNC_RETRY_AFTER_CODES,
-            )
-        except OSError as error:
-            detail = "没有收到 ModeIO API 的响应；请检查网络和 API 地址。"
-            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
-        if response.status != 200:
-            raise response_error(response)
+        response = self._post_sync(path, payload, operation)
         result = parse_json_object(response)
         request_id = str(result.get("request_id") or response.header("X-Request-Id") or "")
         _validate_assessment_body(assessment_id, result, request_id, response.status)

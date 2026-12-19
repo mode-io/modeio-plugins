@@ -1,52 +1,31 @@
-# ModeIO Codex 插件
+# ModeIO 中国大陆版 Codex 插件
 
-本仓库是 ModeIO 的 Codex 插件市场。插件 `modeio`（ModeIO）内置三个 Skill，安装一次并配置一把 API Key 即可使用全部能力：
-
-- **ModeIO 脱敏（`modeio-redaction`）**：不可逆脱敏 Word、PPT、PDF、静态图片（PNG/JPEG/WEBP）、CSV、Excel、文本文件或粘贴的文字，副本保存在原文件旁边。
-- **ModeIO 合规评估（`modeio-compliance`）**：评估业务场景的本地合规与跨境数据传输合规风险。
-- **ModeIO 安全评估（`modeio-safety`）**：评估文本内容安全与 Agent 指令安全（提示注入、越权、泄密）。
-
-使用需要 ModeIO 账户和 API Key。
+这个本地插件包含三个 Skill，分别处理文字与文件检测和脱敏、合规评估、内容与指令安全评估。它们调用 `https://112.74.87.169`，共用一个中国大陆 API Key。
 
 ## 安装
 
-```bash
-codex plugin marketplace add mode-io/modeio-plugins
+解压后进入包含此说明和 `.agents/` 子目录的文件夹，保留此目录。安装完成后启动新会话。
+
+```sh
+codex plugin marketplace add "$PWD"
 codex plugin add modeio@modeio
 ```
 
-装好后开一个新的 Codex 会话，直接提出要求，例如“把 ~/Documents/合同.docx 脱敏”或“评估把中国大陆订单数据传到美国服务器的跨境合规风险”。
+在 [中国大陆控制台](https://120.76.178.63/console/api-keys) 创建 API Key。在本机终端运行下方命令，按提示输入。脚本验证后将密钥保存在 `~/.modeio/cn.json`，仅限本人读取。也可在启动应用前设置环境变量 `MODEIO_CN_API_KEY`。
 
-## 第一次使用
-
-还没有保存 API Key 时，Codex 会请你在 ModeIO 控制台的「API Keys」页面创建一个，并给出一条 `setup` 命令，请你在自己的终端里运行。命令会提示输入 Key，输入时不显示；验证通过后保存到本机的 `~/.modeio/credentials.json`，三个 Skill 共用这份凭证，以后不再询问。插件更新或重装不影响已保存的 Key。
-
-Codex 的沙箱默认断网。脚本第一次连接 ModeIO 时，请允许这条命令联网，或在 Codex 配置里打开 `sandbox_workspace_write.network_access`。
-
-## 更新
-
-```bash
-codex plugin marketplace upgrade modeio
+```sh
+python3 plugins/modeio/skills/modeio-redaction/scripts/modeio.py setup
 ```
-
-这条命令拉取本仓库的最新内容，并同时更新已安装的插件，不需要重新安装。更新后开一个新会话。
 
 ## 卸载
 
-```bash
+```sh
 codex plugin remove modeio@modeio
 codex plugin marketplace remove modeio
 ```
 
-已保存的 Key 留在 `~/.modeio/credentials.json`，不再需要时删除这个文件。
+如需更新，卸载后从新版下载包重新安装。以上命令保留原有密钥。
 
 ## English
 
-ModeIO for Codex: one plugin containing three Skills — `modeio-redaction` (document, image, spreadsheet, and text redaction), `modeio-compliance` (local and cross-border compliance assessment), and `modeio-safety` (content and agent-instruction safety assessment). Requires a ModeIO account and API key.
-
-```bash
-codex plugin marketplace add mode-io/modeio-plugins
-codex plugin add modeio@modeio
-```
-
-Start a new Codex session after installing. On first use, Codex gives you a `setup` command to run in your own terminal; it saves your API key to `~/.modeio/credentials.json` for all three Skills. The Codex sandbox has no network by default, so allow the command to use the network when asked. Update with `codex plugin marketplace upgrade modeio`, then start a new session. Uninstall with `codex plugin remove modeio@modeio` and `codex plugin marketplace remove modeio`.
+This local plugin contains all three ModeIO Skills. Extract the archive, keep its folder and run the installation commands from the folder containing this file. Start a new session and run the setup command in your terminal with a Mainland China API key. The three Skills share `~/.modeio/cn.json`. The `MODEIO_CN_API_KEY` environment variable takes precedence. To update, remove the plugin and its local marketplace, then install the new download.
