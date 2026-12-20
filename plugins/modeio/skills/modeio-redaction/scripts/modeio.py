@@ -16,6 +16,7 @@ import argparse
 import errno
 from collections.abc import Callable, Mapping
 import getpass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -125,8 +126,13 @@ class Outcome(Exception):
         super().__init__(user_message)
 
 
-def credentials_path() -> Path:
-    return Path.home() / ".modeio" / "cn.json"
+def credentials_path(base_url: str = DEFAULT_BASE_URL) -> Path:
+    path = Path.home() / ".modeio" / "cn.json"
+    if base_url == DEFAULT_BASE_URL:
+        return path
+    # A local test server must never inherit or overwrite the saved site credential.
+    origin = hashlib.sha256(base_url.encode()).hexdigest()[:16]
+    return path.with_name(f"{path.stem}-local-{origin}.json")
 
 
 def read_saved_key(path: Path) -> str:
@@ -210,10 +216,11 @@ def setup_required(reason: str, *, then: str = "完成后告诉我，我接着�
     return Outcome("setup_required", message, setup_command=command, **fields)
 
 
-def load_config(environ: Mapping[str, str], credentials: Path) -> tuple[str, str]:
+def load_config(environ: Mapping[str, str], credentials: Path | None) -> tuple[str, str]:
     """The API key (environment variable first, then the saved file) and the API address."""
     base_url = api_base_url(environ)
-    api_key = environ.get(API_KEY_ENV, "").strip() or read_saved_key(credentials)
+    path = credentials if credentials is not None else credentials_path(base_url)
+    api_key = environ.get(API_KEY_ENV, "").strip() or read_saved_key(path)
     if not api_key:
         raise setup_required("第一次使用需要 ModeIO 的 API Key。")
     return api_key, base_url
@@ -440,6 +447,8 @@ def failure(error: ModeIOApiError, base_url: str, resume: Callable[[str], str] |
         )
     elif code == "INSUFFICIENT_BALANCE":
         message = "ModeIO 账户余额不足，这次没有提交，也没有扣费。请在 ModeIO 控制台充值后再试。"
+    elif code == "FORBIDDEN":
+        message = "账户策略或 API Key 权限不允许这项服务。请先在 ModeIO 控制台核对权限。"
     elif code == "ACCOUNT_NOT_ACTIVE":
         message = "ModeIO 账户当前不可用。请联系 ModeIO 支持。"
     elif code in BUSY_CODES:
@@ -485,6 +494,8 @@ def sync_failure(error: ModeIOApiError, base_url: str, action: str) -> Outcome:
         return Outcome("error", join_sentences(reason, unknown_charge), **fields)
     if code == "INSUFFICIENT_BALANCE":
         message = "ModeIO 账户余额不足，这次没有扣费。请在 ModeIO 控制台充值后再试。"
+    elif code == "FORBIDDEN":
+        message = "账户策略或 API Key 权限不允许这项服务。请先在 ModeIO 控制台核对权限。"
     elif code == "ACCOUNT_NOT_ACTIVE":
         message = "ModeIO 账户当前不可用，这次没有扣费。请联系 ModeIO 支持。"
     elif code in BUSY_CODES:
@@ -560,7 +571,7 @@ def redact(
         raise Outcome("error", message, code="INVALID_ARGUMENTS")
     mime_type = None if is_text or resume_job_id else classify_input(input_path)
     text = None if not is_text or resume_job_id else read_text(stdin if stdin is not None else sys.stdin)
-    api_key, base_url = load_config(environ, credentials or credentials_path())
+    api_key, base_url = load_config(environ, credentials)
     client = ModeIOClient(base_url, api_key, transport=transport, sleeper=sleeper, clock=clock)
     operation = client.start_operation(wait_seconds)
     policy = policy_from(categories, custom_terms, include_linked_regions)
@@ -705,7 +716,7 @@ def assess(
         extra=extra,
         stdin=stdin if stdin is not None else sys.stdin,
     )
-    api_key, base_url = load_config(environ, credentials or credentials_path())
+    api_key, base_url = load_config(environ, credentials)
     client = ModeIOClient(base_url, api_key, transport=transport, sleeper=sleeper, clock=clock)
     operation = client.start_operation(wait_seconds)
     try:
@@ -753,8 +764,8 @@ def setup(
 ) -> dict[str, Any]:
     """Check the key with ModeIO, then save it."""
     stdin = stdin if stdin is not None else sys.stdin
-    path = credentials or credentials_path()
     base_url = api_base_url(environ)
+    path = credentials or credentials_path(base_url)
     api_key = ""
     if key_from_stdin:
         api_key = stdin.read()
@@ -790,7 +801,7 @@ def setup(
         )
         raise Outcome("error", message, code="LOCAL_IO_ERROR") from error
     note = f"注意：环境变量 {API_KEY_ENV} 已设置，运行时优先于保存的 Key。" if environ.get(API_KEY_ENV, "").strip() else ""
-    return Outcome("saved", f"API Key 已通过 ModeIO 验证并保存，以后不用再填。{note}", credentials_path=str(path)).output
+    return Outcome("saved", f"API Key 已验证并保存。可使用的功能取决于账户策略和密钥权限。{note}", credentials_path=str(path)).output
 
 
 def category_list(value: str) -> list[str]:

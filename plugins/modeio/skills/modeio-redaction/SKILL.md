@@ -1,10 +1,12 @@
 ---
 name: modeio-redaction
-description: 用 ModeIO 检测或脱敏本地文件（.txt、.md、.docx、.pptx、.pdf、图片、.csv、.xlsx）或粘贴文字中的个人与敏感信息，返回检测位置或脱敏副本。触发条件：用户要求定位敏感信息、脱敏、去标识化、遮盖敏感信息，或外发共享前清理文档中的个人数据。
+description: 用 ModeIO 中国大陆站检测或脱敏本地文件（.txt、.md、.docx、.pptx、.pdf、图片、.csv、.xlsx）或粘贴文字中的个人与敏感信息，返回检测位置或脱敏副本。触发条件：用户要求定位敏感信息、脱敏、去标识化、遮盖敏感信息，或外发共享前清理文档中的个人数据。
 compatibility: 需要 Python 3（只用标准库）、读写本地文件、运行脚本，以及访问 ModeIO API 的网络。
 ---
 
-# ModeIO 脱敏
+# ModeIO 中国大陆站 · 脱敏
+
+本 Skill 通过中国大陆站处理数据。用户指定了其他站点时，请改用对应站点的安装包。若同时安装多站版本且目标不明确，先确认处理站点。
 
 通过随包附带的 `python3 scripts/modeio.py` 完成提交、等待、保存副本和首次凭证配置；全部选项运行 `python3 scripts/modeio.py redact --help` 查看。每次运行在 stdout 打印一个 JSON：`status` 决定下一步，`user_message` 转告用户。Windows 无 `python3` 时用 `python`。
 
@@ -31,12 +33,6 @@ compatibility: 需要 Python 3（只用标准库）、读写本地文件、运�
 
 ## 首次接入
 
-API Key 默认不经过对话。收到 `setup_required` 时，把 `user_message` 连同 `setup_command` 原样交给用户在其终端运行（或设置环境变量 `MODEIO_CN_API_KEY`）。
-
-只有用户没有终端或明确选择在对话里提供 Key 时，先用一句话告知该 Key 会留在本次对话记录中、之后可在控制台「API Keys」页面换新，再经标准输入保存，并在回复中只确认已保存、不复述 Key：
-
-```sh
-printf '%s' '<API Key>' | python3 scripts/modeio.py setup --key-stdin
-```
+本功能需要「检测与脱敏」权限。收到 `setup_required` 时，提供 `setup_command`，请用户在自己的终端按提示输入密钥，或通过安全设置配置环境变量 `MODEIO_CN_API_KEY`。不要在聊天、命令参数或脚本中填写密钥。遇到 `FORBIDDEN` 时，请用户在控制台检查密钥权限与账户策略。
 
 本包连接 `https://112.74.87.169`。中国大陆版三个 Skill 共用 `~/.modeio/cn.json` 中的凭证。

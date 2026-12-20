@@ -1,10 +1,12 @@
 ---
 name: modeio-compliance
-description: 用 ModeIO 评估业务场景的本地合规或跨境数据传输合规风险，输出评分、发现项与建议，并在法域或传输两端不明确时引导补充确认。触发条件：用户咨询某国/地区或某部法规下的合规风险、评估数据出境或跨境传输合规，或要求按法规初评业务方案。
+description: 用 ModeIO 中国大陆站评估业务场景的本地合规或跨境数据传输合规风险，输出评分、发现项与建议，并在法域或传输两端不明确时引导补充确认。触发条件：用户咨询某国/地区或某部法规下的合规风险、评估数据出境或跨境传输合规，或要求按法规初评业务方案。
 compatibility: 需要 Python 3（只用标准库）、读写本地文件、运行脚本，以及访问 ModeIO API 的网络。
 ---
 
-# ModeIO 合规评估
+# ModeIO 中国大陆站 · 合规评估
+
+本 Skill 通过中国大陆站处理数据。用户指定了其他站点时，请改用对应站点的安装包。若同时安装多站版本且目标不明确，先确认处理站点。
 
 通过随包附带的 `python3 scripts/modeio.py` 调用 ModeIO 本地合规与跨境合规同步接口；全部选项运行 `python3 scripts/modeio.py compliance --help` 查看。每次运行在 stdout 打印一个 JSON。Windows 无 `python3` 时用 `python`。
 
@@ -43,12 +45,6 @@ MODEIO_JSON_END
 
 ## 首次接入
 
-API Key 默认不经过对话。收到 `setup_required` 时，把 `user_message` 连同 `setup_command` 原样交给用户在其终端运行（或设置环境变量 `MODEIO_CN_API_KEY`）。
-
-只有用户没有终端或明确选择在对话里提供 Key 时，先用一句话告知该 Key 会留在本次对话记录中、之后可在控制台「API Keys」页面换新，再经标准输入保存，并在回复中只确认已保存、不复述 Key：
-
-```sh
-printf '%s' '<API Key>' | python3 scripts/modeio.py setup --key-stdin
-```
+本功能需要「合规与安全评估」权限。收到 `setup_required` 时，提供 `setup_command`，请用户在自己的终端按提示输入密钥，或通过安全设置配置环境变量 `MODEIO_CN_API_KEY`。不要在聊天、命令参数或脚本中填写密钥。遇到 `FORBIDDEN` 时，请用户在控制台检查密钥权限与账户策略。
 
 本包连接 `https://112.74.87.169`。中国大陆版三个 Skill 共用 `~/.modeio/cn.json` 中的凭证。

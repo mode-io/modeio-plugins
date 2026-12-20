@@ -642,16 +642,22 @@ class ModeIOClient:
 
         Any unknown path on the API answers ``404 NOT_FOUND`` without checking a key, so a keyed 404 alone does not
         prove the address. The job route authenticates inside its handler: read without the key, it must answer
-        ``401 UNAUTHORIZED``; read with the key, ``404 NOT_FOUND`` for a job id that never exists.
+        ``401 UNAUTHORIZED``. With a valid key the nonexistent job gets ``404 NOT_FOUND`` or a
+        ModeIO ``403 FORBIDDEN`` when that key has no redaction permission.
         """
         url = self._url(f"v1/redactions/{CREDENTIAL_PROBE_JOB_ID}")
+        headers = self._auth_headers()
         anonymous = self._probe(url, {}, operation)
         if anonymous.status != 401 or problem_from_response(anonymous).get("code") != "UNAUTHORIZED":
             if anonymous.status == 429 or anonymous.status >= 500:
                 raise response_error(anonymous)
             raise self._not_a_modeio_api(anonymous.status)
-        keyed = self._probe(url, self._auth_headers(), operation)
-        if keyed.status == 404 and problem_from_response(keyed).get("code") == "NOT_FOUND":
+        keyed = self._probe(url, headers, operation)
+        problem = problem_from_response(keyed)
+        if keyed.status == 404 and problem.get("code") == "NOT_FOUND":
+            return
+        if (keyed.status == 403 and problem.get("code") == "FORBIDDEN"
+                and problem.get("type") == "https://docs.modeio.com/errors/forbidden"):
             return
         if keyed.status in {401, 403, 429} or keyed.status >= 500:
             raise response_error(keyed)
@@ -789,6 +795,8 @@ class ModeIOClient:
         return urljoin(self._base_url, path)
 
     def _auth_headers(self) -> dict[str, str]:
+        if not self._api_key or not all("!" <= c <= "~" for c in self._api_key):
+            raise ModeIOApiError(make_problem("UNAUTHORIZED", "请检查 API Key 是否含有空格或无效字符。", 401), 401)
         return {"Authorization": f"Bearer {self._api_key}"}
 
     @staticmethod
