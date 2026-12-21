@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.client import HTTPException
 import json
+import os
 import re
 import secrets
 import time
@@ -50,84 +51,94 @@ SYNC_RETRY_AFTER_CODES: dict[int, frozenset[str]] = {
 TEXT_RETRY_AFTER_CODES = SYNC_RETRY_AFTER_CODES
 PENDING_STATUSES = frozenset({"queued", "processing"})
 TERMINAL_STATUSES = frozenset({"completed", "failed", "unsupported", "expired"})
+# Use the same language for local instructions and public API replies.
+# Only the language tag goes on the wire, never the host locale.
+_LOCALE = os.getenv("LC_ALL") or os.getenv("LC_MESSAGES") or os.getenv("LANG", "")
+ENGLISH = bool(re.match(r"en(?:[_.@-]|$)", _LOCALE, re.IGNORECASE))
+
+
+def localized(zh: str, en: str) -> str:
+    return en if ENGLISH else zh
+
+
 # Generated category labels (npm run generate:redaction-categories).
 BUILT_IN_LABELS = {
-    "person_name": "姓名",
-    "national_id": "国民身份号码",
-    "passport": "护照号",
-    "visa_number": "签证号",
-    "driving_license": "驾驶证号",
-    "other_id": "其他个人证件号",
-    "birth_date": "出生日期",
-    "age": "年龄",
-    "employee_id": "员工号",
-    "student_id": "学号及校园卡号",
-    "customer_id": "客户及会员号",
-    "mobile": "手机",
-    "landline": "固话、传真及热线",
-    "email": "电子邮箱",
-    "social_account": "社交账号",
-    "street_address": "详细地址",
-    "region": "地区及片区",
-    "coordinates": "坐标",
-    "postal_code": "邮编",
-    "private_org_name": "企业及其他机构",
-    "public_org_name": "公共机构及学校",
-    "department": "具名内部部门",
-    "org_code": "机构登记及证券代码",
-    "tax_id": "税务编号",
-    "card_number": "支付卡号",
-    "bank_account": "银行账号",
-    "iban": "国际银行账号",
-    "bank_code": "银行识别码",
-    "amount": "普通交易金额",
-    "salary": "工资及奖金",
-    "transaction_id": "交易流水号",
-    "insurance_policy_number": "商业保单号",
-    "financial_account_id": "投资及托管账号",
-    "other_income": "其他收入",
-    "asset_value": "资产价值",
-    "license_plate": "车牌号",
-    "vin": "车架号",
-    "title_number": "权属证书号",
-    "asset_id": "内部资产号",
-    "contract_id": "合同号",
-    "order_number": "订单号",
-    "invoice_number": "发票号及代码",
-    "ticket_id": "工单号",
-    "tracking_number": "运单号",
-    "project_code": "项目名称及代号",
-    "internal_system": "具名业务系统及应用",
-    "ip_address": "IP 地址",
-    "domain": "独立域名",
-    "url": "完整网址",
-    "mac_address": "MAC 地址",
-    "device_serial": "设备序列号",
-    "imei": "移动设备识别码",
-    "hostname": "内部主机名",
-    "password": "密码及 PIN",
-    "api_key": "接口密钥",
-    "token": "访问及会话令牌",
-    "private_key": "私钥",
-    "other_credential": "辅助认证凭据",
-    "medical_record_number": "病历、住院及患者号",
-    "insurance_number": "社会医保号",
-    "diagnosis": "明确诊断",
-    "medication": "药名",
-    "medical_result": "医疗检测结果",
-    "health_condition": "病史及健康状况",
-    "minor_status": "明示未成年人身份",
-    "ethnicity": "明示族裔",
-    "religion": "明示宗教信仰",
-    "criminal_record": "刑事记录",
-    "sanctions_status": "制裁状态",
-    "trust_name": "信托名称",
-    "trust_id": "信托编号",
-    "trust_party_role": "信托当事人及关系",
-    "trust_distribution": "信托分配条件",
-    "border_crossing": "出入境事实",
-    "travel_itinerary": "具体出行计划及路线",
-    "location_history": "实际行踪",
+    "person_name": localized("姓名", "Person name"),
+    "national_id": localized("国民身份号码", "National identity number"),
+    "passport": localized("护照号", "Passport number"),
+    "visa_number": localized("签证号", "Visa number"),
+    "driving_license": localized("驾驶证号", "Driver’s license number"),
+    "other_id": localized("其他个人证件号", "Other personal ID"),
+    "birth_date": localized("出生日期", "Date of birth"),
+    "age": localized("年龄", "Age"),
+    "employee_id": localized("员工号", "Employee ID"),
+    "student_id": localized("学号及校园卡号", "Student ID"),
+    "customer_id": localized("客户及会员号", "Customer or membership number"),
+    "mobile": localized("手机", "Mobile phone"),
+    "landline": localized("固话、传真及热线", "Landline, fax or hotline"),
+    "email": localized("电子邮箱", "Email"),
+    "social_account": localized("社交账号", "Social handle"),
+    "street_address": localized("详细地址", "Street address"),
+    "region": localized("地区及片区", "Region or district"),
+    "coordinates": localized("坐标", "Coordinates"),
+    "postal_code": localized("邮编", "Postal code"),
+    "private_org_name": localized("企业及其他机构", "Businesses and other organizations"),
+    "public_org_name": localized("公共机构及学校", "Public bodies and schools"),
+    "department": localized("具名内部部门", "Department or team"),
+    "org_code": localized("机构登记及证券代码", "Registration or security code"),
+    "tax_id": localized("税务编号", "Tax ID"),
+    "card_number": localized("支付卡号", "Payment card number"),
+    "bank_account": localized("银行账号", "Bank account number"),
+    "iban": localized("国际银行账号", "IBAN"),
+    "bank_code": localized("银行识别码", "Bank identifier"),
+    "amount": localized("普通交易金额", "Transaction amount"),
+    "salary": localized("工资及奖金", "Wages and bonuses"),
+    "transaction_id": localized("交易流水号", "Transaction ID"),
+    "insurance_policy_number": localized("商业保单号", "Insurance policy number"),
+    "financial_account_id": localized("投资及托管账号", "Investment or custody account"),
+    "other_income": localized("其他收入", "Other income"),
+    "asset_value": localized("资产价值", "Asset value and net worth"),
+    "license_plate": localized("车牌号", "License plate"),
+    "vin": localized("车架号", "Vehicle identification number"),
+    "title_number": localized("权属证书号", "Property title number"),
+    "asset_id": localized("内部资产号", "Asset tag"),
+    "contract_id": localized("合同号", "Contract ID"),
+    "order_number": localized("订单号", "Order number"),
+    "invoice_number": localized("发票号及代码", "Invoice number"),
+    "ticket_id": localized("工单号", "Support ticket ID"),
+    "tracking_number": localized("运单号", "Tracking number"),
+    "project_code": localized("项目名称及代号", "Project name or code"),
+    "internal_system": localized("具名业务系统及应用", "Named system or application"),
+    "ip_address": localized("IP 地址", "IP address"),
+    "domain": localized("独立域名", "Standalone domain"),
+    "url": localized("完整网址", "URL"),
+    "mac_address": localized("MAC 地址", "MAC address"),
+    "device_serial": localized("设备序列号", "Device serial number"),
+    "imei": localized("移动设备识别码", "IMEI"),
+    "hostname": localized("内部主机名", "Internal hostname"),
+    "password": localized("密码及 PIN", "Password or PIN"),
+    "api_key": localized("接口密钥", "API key"),
+    "token": localized("访问及会话令牌", "Access or session token"),
+    "private_key": localized("私钥", "Private key"),
+    "other_credential": localized("辅助认证凭据", "Other credentials"),
+    "medical_record_number": localized("病历、住院及患者号", "Record, admission or patient number"),
+    "insurance_number": localized("社会医保号", "Social health insurance number"),
+    "diagnosis": localized("明确诊断", "Confirmed diagnosis"),
+    "medication": localized("药名", "Medication"),
+    "medical_result": localized("医疗检测结果", "Lab result"),
+    "health_condition": localized("病史及健康状况", "Health status and history"),
+    "minor_status": localized("明示未成年人身份", "Explicit minor status"),
+    "ethnicity": localized("明示族裔", "Ethnicity"),
+    "religion": localized("明示宗教信仰", "Religion"),
+    "criminal_record": localized("刑事记录", "Criminal records"),
+    "sanctions_status": localized("制裁状态", "Sanctions status"),
+    "trust_name": localized("信托名称", "Trust name"),
+    "trust_id": localized("信托编号", "Trust identifier"),
+    "trust_party_role": localized("信托当事人及关系", "Trust party and role"),
+    "trust_distribution": localized("信托分配条件", "Trust distributions"),
+    "border_crossing": localized("出入境事实", "Border crossings"),
+    "travel_itinerary": localized("具体出行计划及路线", "Travel itinerary"),
+    "location_history": localized("实际行踪", "Actual whereabouts"),
 }
 BUILT_IN_CATEGORIES = tuple(BUILT_IN_LABELS)
 # A job id that never exists: GET on it answers 404 for a valid key and 401 for an invalid one, creating nothing.
@@ -198,7 +209,9 @@ def clamp_poll_interval(value: Any) -> int:
     return min(MAX_POLL_INTERVAL_SECONDS, max(MIN_POLL_INTERVAL_SECONDS, interval))
 
 
-def file_mime_type(filename: str | None = None, extension: str | None = None, mime_type: str | None = None) -> str | None:
+def file_mime_type(
+    filename: str | None = None, extension: str | None = None, mime_type: str | None = None
+) -> str | None:
     """The MIME type to upload a supported file with, judged by extension first, then by MIME; ``None`` if unsupported."""
     normalized = (extension or "").strip().lower().lstrip(".")
     if not normalized and filename and "." in filename:
@@ -332,7 +345,9 @@ class UrllibTransport:
         request = Request(url, data=body, headers=dict(headers), method=method)
         try:
             with self._opener.open(request, timeout=timeout) as response:
-                return HttpResponse(response.status, dict(response.headers.items()), read_response_body(response, max_body_bytes))
+                return HttpResponse(
+                    response.status, dict(response.headers.items()), read_response_body(response, max_body_bytes)
+                )
         except HTTPError as error:
             try:
                 headers_out = dict(error.headers.items()) if error.headers else {}
@@ -386,7 +401,7 @@ def problem_from_response(response: HttpResponse) -> Problem:
         return body
     return make_problem(
         f"HTTP_{response.status}",
-        f"ModeIO API 返回 HTTP {response.status}。",
+        (f"ModeIO returned HTTP {response.status}." if ENGLISH else f"ModeIO API 返回 HTTP {response.status}。"),
         response.status,
         request_id=response.header("X-Request-Id"),
         retryable=response.status >= 500,
@@ -401,7 +416,13 @@ def parse_json_object(response: HttpResponse, job: Mapping[str, Any] | None = No
     value = decode_json(response.body)
     if not isinstance(value, dict):
         request_id = response.header("X-Request-Id")
-        problem = make_problem("INVALID_JSON_RESPONSE", "ModeIO API 返回了无法解析的 JSON 对象。", 502, request_id, retryable=True)
+        problem = make_problem(
+            "INVALID_JSON_RESPONSE",
+            localized("ModeIO API 返回了无法解析的 JSON 对象。", "ModeIO did not return a valid JSON object."),
+            502,
+            request_id,
+            retryable=True,
+        )
         raise ModeIOApiError(problem, response.status, job)
     return value
 
@@ -420,7 +441,11 @@ def rate_limit_retry_after(
         return None
     retry_after = response.header("Retry-After").strip()
     if not re.fullmatch(r"[1-9][0-9]*", retry_after):
-        detail = f"ModeIO API 的 {response.status} 响应缺少合法的整数 Retry-After。"
+        detail = (
+            f"The HTTP {response.status} response is missing a valid integer Retry-After value."
+            if ENGLISH
+            else f"ModeIO API 的 {response.status} 响应缺少合法的整数 Retry-After。"
+        )
         request_id = str(problem.get("request_id") or response.header("X-Request-Id") or "")
         raise ModeIOApiError(make_problem("INVALID_RATE_LIMIT_RESPONSE", detail, 502, request_id), response.status, job)
     return int(retry_after)
@@ -437,10 +462,17 @@ def terminal_problem(job: Mapping[str, Any]) -> Problem:
     if isinstance(error, dict) and isinstance(error.get("code"), str) and isinstance(error.get("detail"), str):
         return error
     code = str(job.get("status") or "REDACTION_NOT_COMPLETED").upper()
-    return make_problem(code, "Redaction job 进入终态，但没有可下载输出。", 502, str(job.get("request_id") or ""))
+    return make_problem(
+        code,
+        localized("Redaction job 进入终态，但没有可下载输出。", "The job ended without a downloadable result."),
+        502,
+        str(job.get("request_id") or ""),
+    )
 
 
-def multipart_body(boundary: str, request_payload: Mapping[str, Any], filename: str, mime_type: str, content: bytes) -> bytes:
+def multipart_body(
+    boundary: str, request_payload: Mapping[str, Any], filename: str, mime_type: str, content: bytes
+) -> bytes:
     safe_filename = filename.replace('"', "%22").replace("\r", "%0D").replace("\n", "%0A")
     request_json = json.dumps(request_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     separator = f"--{boundary}\r\n".encode("ascii")
@@ -463,12 +495,26 @@ def multipart_body(boundary: str, request_payload: Mapping[str, Any], filename: 
 
 def _valid_detection_report(body: Mapping[str, Any]) -> bool:
     """Reject malformed positions or unexpected fields that could expose the source to the host."""
-    if body.keys() != {"request_id", "policy", "findings", "offset_unit", "detected_categories", "category_counts", "usage", "billing"}:
+    if body.keys() != {
+        "request_id",
+        "policy",
+        "findings",
+        "offset_unit",
+        "detected_categories",
+        "category_counts",
+        "usage",
+        "billing",
+    }:
         return False
     if body["offset_unit"] != "unicode_code_point" or not isinstance(body["findings"], list):
         return False
     policy = body["policy"]
-    if not isinstance(policy, dict) or policy.keys() != {"source", "version", "enabled_categories", "custom_terms_count"}:
+    if not isinstance(policy, dict) or policy.keys() != {
+        "source",
+        "version",
+        "enabled_categories",
+        "custom_terms_count",
+    }:
         return False
     for finding in body["findings"]:
         if not isinstance(finding, dict) or finding.keys() != {"category", "ranges"}:
@@ -488,15 +534,37 @@ def _validate_assessment_body(assessment_id: str, body: Mapping[str, Any], reque
     status = body.get("status")
     if assessment_id in COMPLIANCE_ASSESSMENT_IDS:
         if status not in COMPLIANCE_STATUSES:
-            problem = make_problem("INVALID_ASSESSMENT_RESPONSE", "ModeIO API 的合规评估响应缺少合法的 status。", 502, request_id)
+            problem = make_problem(
+                "INVALID_ASSESSMENT_RESPONSE",
+                localized(
+                    "ModeIO API 的合规评估响应缺少合法的 status。", "The compliance result is missing a valid status."
+                ),
+                502,
+                request_id,
+            )
             raise ModeIOApiError(problem, http_status)
         if status == "ok" and not isinstance(body.get("assessment"), dict):
-            problem = make_problem("INVALID_ASSESSMENT_RESPONSE", "ModeIO API 的合规评估响应缺少 assessment 对象。", 502, request_id)
+            problem = make_problem(
+                "INVALID_ASSESSMENT_RESPONSE",
+                localized(
+                    "ModeIO API 的合规评估响应缺少 assessment 对象。",
+                    "The compliance result is missing the assessment object.",
+                ),
+                502,
+                request_id,
+            )
             raise ModeIOApiError(problem, http_status)
         return
     if assessment_id in SAFETY_ASSESSMENT_IDS:
         if status != "ok" or body.get("verdict") not in SAFETY_VERDICTS:
-            problem = make_problem("INVALID_ASSESSMENT_RESPONSE", "ModeIO API 的安全评估响应缺少合法的 verdict。", 502, request_id)
+            problem = make_problem(
+                "INVALID_ASSESSMENT_RESPONSE",
+                localized(
+                    "ModeIO API 的安全评估响应缺少合法的 verdict。", "The safety result is missing a valid verdict."
+                ),
+                502,
+                request_id,
+            )
             raise ModeIOApiError(problem, http_status)
         return
     raise ValueError(f"Unknown assessment_id: {assessment_id}")
@@ -563,7 +631,10 @@ class ModeIOClient:
                 retry_codes=SYNC_RETRY_AFTER_CODES,
             )
         except OSError as error:
-            detail = "没有收到 ModeIO API 的响应；请检查网络和 API 地址。"
+            detail = localized(
+                "没有收到 ModeIO API 的响应；请检查网络和 API 地址。",
+                "No response from ModeIO. Check your network connection and API URL.",
+            )
             raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
         if response.status != 200:
             raise response_error(response)
@@ -580,7 +651,12 @@ class ModeIOClient:
         result = parse_json_object(response)
         if not _valid_detection_report(result):
             request_id = str(result.get("request_id") or response.header("X-Request-Id") or "")
-            problem = make_problem("INVALID_TEXT_RESPONSE", "ModeIO API 的位置报告无效。", 502, request_id)
+            problem = make_problem(
+                "INVALID_TEXT_RESPONSE",
+                localized("ModeIO API 的位置报告无效。", "The detection report is invalid."),
+                502,
+                request_id,
+            )
             raise ModeIOApiError(problem, response.status)
         return result
 
@@ -605,7 +681,12 @@ class ModeIOClient:
         result = parse_json_object(response)
         if not isinstance(result.get("text"), str):
             request_id = str(result.get("request_id") or response.header("X-Request-Id") or "")
-            problem = make_problem("INVALID_TEXT_RESPONSE", "ModeIO API 的响应缺少脱敏后的 text。", 502, request_id)
+            problem = make_problem(
+                "INVALID_TEXT_RESPONSE",
+                localized("ModeIO API 的响应缺少脱敏后的 text。", "The response is missing the redacted text."),
+                502,
+                request_id,
+            )
             raise ModeIOApiError(problem, response.status)
         return result
 
@@ -631,8 +712,13 @@ class ModeIOClient:
         try:
             response = self._request("GET", url, headers=self._auth_headers(), body=None, operation=operation, job=job)
         except OSError as error:
-            detail = "轮询 ModeIO API 失败；请使用已有 job_id 稍后查询。"
-            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True), None, job) from error
+            detail = localized(
+                "轮询 ModeIO API 失败；请使用已有 job_id 稍后查询。",
+                "Could not check job status. Try again later with the same job_id.",
+            )
+            raise ModeIOApiError(
+                make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True), None, job
+            ) from error
         if response.status != 200:
             raise response_error(response, job)
         return parse_json_object(response, job)
@@ -656,8 +742,11 @@ class ModeIOClient:
         problem = problem_from_response(keyed)
         if keyed.status == 404 and problem.get("code") == "NOT_FOUND":
             return
-        if (keyed.status == 403 and problem.get("code") == "FORBIDDEN"
-                and problem.get("type") == "https://docs.modeio.com/errors/forbidden"):
+        if (
+            keyed.status == 403
+            and problem.get("code") == "FORBIDDEN"
+            and problem.get("type") == "https://docs.modeio.com/errors/forbidden"
+        ):
             return
         if keyed.status in {401, 403, 429} or keyed.status >= 500:
             raise response_error(keyed)
@@ -667,12 +756,19 @@ class ModeIOClient:
         try:
             return self._request("GET", url, headers=headers, body=None, operation=operation)
         except OSError as error:
-            detail = "无法连接 ModeIO API；请检查网络和 API 地址。"
+            detail = localized(
+                "无法连接 ModeIO API；请检查网络和 API 地址。",
+                "Unable to connect to ModeIO. Check your network connection and API URL.",
+            )
             raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
 
     def _not_a_modeio_api(self, status: int) -> ModeIOApiError:
         """The address does not reach the ModeIO job route: another site, or a base URL with an extra path such as /v1."""
-        detail = f"该地址下没有 ModeIO 的任务接口（HTTP {status}）；API 地址只填到域名，不要带 /v1 或其他路径。"
+        detail = (
+            f"The URL has no ModeIO jobs endpoint (HTTP {status}). Use the base URL without /v1 or other paths."
+            if ENGLISH
+            else f"该地址下没有 ModeIO 的任务接口（HTTP {status}）；API 地址只填到域名，不要带 /v1 或其他路径。"
+        )
         return ModeIOApiError(make_problem("NOT_A_MODEIO_API", detail, 502), status)
 
     def poll_until_terminal(self, initial_job: Mapping[str, Any], operation: Operation) -> Job | WaitTimeout:
@@ -682,10 +778,17 @@ class ModeIOClient:
             if status in TERMINAL_STATUSES:
                 return current
             if status not in PENDING_STATUSES:
-                raise invalid_job(current, f"ModeIO API 返回未知 job 状态：{status!r}。")
+                raise invalid_job(
+                    current,
+                    (
+                        f"Unexpected job status {status!r}."
+                        if ENGLISH
+                        else f"ModeIO API 返回未知 job 状态：{status!r}。"
+                    ),
+                )
             job_id = current.get("job_id")
             if not isinstance(job_id, str) or not job_id:
-                raise invalid_job(current, "ModeIO API 响应缺少 job_id。")
+                raise invalid_job(current, localized("ModeIO API 响应缺少 job_id。", "The response is missing job_id."))
             remaining = operation.deadline_at - self._clock()
             if remaining <= 0:
                 return WaitTimeout(current, operation.deadline_seconds)
@@ -702,32 +805,63 @@ class ModeIOClient:
     def download(self, job: Mapping[str, Any], operation: Operation) -> CompletedOutput:
         output_file = job.get("output_file")
         if job.get("status") != "completed" or not isinstance(output_file, dict):
-            raise invalid_job(job, "completed job 缺少 output_file。")
+            raise invalid_job(
+                job, localized("completed job 缺少 output_file。", "The completed job is missing output_file.")
+            )
         size = output_file.get("size_bytes")
         if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
-            raise invalid_job(job, "completed job 的 output_file.size_bytes 无效。")
+            raise invalid_job(
+                job,
+                localized(
+                    "completed job 的 output_file.size_bytes 无效。",
+                    "The completed job has an invalid output_file.size_bytes.",
+                ),
+            )
         if size > MAX_OUTPUT_BYTES:
             raise self._output_too_large(job)
         job_id = job.get("job_id")
         if not isinstance(job_id, str) or not job_id:
-            raise invalid_job(job, "ModeIO API 响应缺少 job_id。")
+            raise invalid_job(job, localized("ModeIO API 响应缺少 job_id。", "The response is missing job_id."))
         url = self._url(f"v1/redactions/{quote(job_id, safe='')}/download")
         try:
             response = self._request(
-                "GET", url, headers=self._auth_headers(), body=None, operation=operation, max_body_bytes=MAX_OUTPUT_BYTES, job=job
+                "GET",
+                url,
+                headers=self._auth_headers(),
+                body=None,
+                operation=operation,
+                max_body_bytes=MAX_OUTPUT_BYTES,
+                job=job,
             )
         except BodyTooLargeError as error:
             raise self._output_too_large(job) from error
         except OSError as error:
-            detail = "下载 ModeIO 脱敏结果失败；请使用已有 job_id 稍后重试。"
-            raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True), None, job) from error
+            detail = localized(
+                "下载 ModeIO 脱敏结果失败；请使用已有 job_id 稍后重试。",
+                "Could not download the result. Try again later with the same job_id.",
+            )
+            raise ModeIOApiError(
+                make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True), None, job
+            ) from error
         if response.status != 200:
             raise response_error(response, job)
         if not response.body:
-            problem = make_problem("EMPTY_OUTPUT_FILE", "ModeIO API 返回了空的脱敏文件。", 502, str(job.get("request_id") or ""), True)
+            problem = make_problem(
+                "EMPTY_OUTPUT_FILE",
+                localized("ModeIO API 返回了空的脱敏文件。", "The downloaded file is empty."),
+                502,
+                str(job.get("request_id") or ""),
+                True,
+            )
             raise ModeIOApiError(problem, None, job)
         if len(response.body) != size:
-            raise invalid_job(job, "下载的脱敏文件大小与 output_file.size_bytes 不一致。")
+            raise invalid_job(
+                job,
+                localized(
+                    "下载的脱敏文件大小与 output_file.size_bytes 不一致。",
+                    "The file size does not match output_file.size_bytes.",
+                ),
+            )
         return CompletedOutput(dict(job), response.body, output_file)
 
     def complete(self, created: Mapping[str, Any], operation: Operation) -> CompletedOutput | WaitTimeout:
@@ -747,12 +881,17 @@ class ModeIOClient:
         headers = {**self._auth_headers(), "Content-Type": content_type, "Idempotency-Key": key}
         for attempt in range(1, CREATE_ATTEMPTS + 1):
             try:
-                response = self._request("POST", self._url("v1/redactions"), headers=headers, body=body, operation=operation)
+                response = self._request(
+                    "POST", self._url("v1/redactions"), headers=headers, body=body, operation=operation
+                )
             except OSError as error:
                 if attempt < CREATE_ATTEMPTS:
                     self._sleep_within_budget(CREATE_RETRY_DELAY_SECONDS, operation)
                     continue
-                detail = "无法连接 ModeIO API；请检查网络和 API 地址。"
+                detail = localized(
+                    "无法连接 ModeIO API；请检查网络和 API 地址。",
+                    "Unable to connect to ModeIO. Check your network connection and API URL.",
+                )
                 raise ModeIOApiError(make_problem("MODEIO_REQUEST_FAILED", detail, 502, retryable=True)) from error
             if response.status != 202:
                 raise response_error(response)
@@ -778,7 +917,9 @@ class ModeIOClient:
             if remaining <= 0:
                 raise self._operation_timeout(job)
             timeout = max(0.001, min(request_timeout or self._request_timeout_seconds, remaining))
-            response = self._transport.request(method, url, headers=headers, body=body, timeout=timeout, max_body_bytes=max_body_bytes)
+            response = self._transport.request(
+                method, url, headers=headers, body=body, timeout=timeout, max_body_bytes=max_body_bytes
+            )
             retry_after = rate_limit_retry_after(response, job, retry_codes)
             if retry_after is None:
                 return response
@@ -796,18 +937,41 @@ class ModeIOClient:
 
     def _auth_headers(self) -> dict[str, str]:
         if not self._api_key or not all("!" <= c <= "~" for c in self._api_key):
-            raise ModeIOApiError(make_problem("UNAUTHORIZED", "请检查 API Key 是否含有空格或无效字符。", 401), 401)
-        return {"Authorization": f"Bearer {self._api_key}"}
+            raise ModeIOApiError(
+                make_problem(
+                    "UNAUTHORIZED",
+                    localized(
+                        "请检查 API Key 是否含有空格或无效字符。", "Check the API key for spaces or invalid characters."
+                    ),
+                    401,
+                ),
+                401,
+            )
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        if ENGLISH:
+            headers["Accept-Language"] = "en"
+        return headers
 
     @staticmethod
     def _operation_timeout(job: Mapping[str, Any] | None) -> ModeIOApiError:
-        problem = make_problem("MODEIO_OPERATION_TIMEOUT", "ModeIO API 操作超过总等待预算。", 408, retryable=True)
+        problem = make_problem(
+            "MODEIO_OPERATION_TIMEOUT",
+            localized("ModeIO API 操作超过总等待预算。", "The operation timed out."),
+            408,
+            retryable=True,
+        )
         return ModeIOApiError(problem, 408, job)
 
     @staticmethod
     def _output_too_large(job: Mapping[str, Any]) -> ModeIOApiError:
-        detail = f"脱敏文件超过 adapter 的 {MAX_OUTPUT_BYTES // (1024 * 1024)}MB 输出上限。"
-        return ModeIOApiError(make_problem("OUTPUT_TOO_LARGE", detail, 502, str(job.get("request_id") or "")), None, job)
+        detail = (
+            f"The result exceeds the {MAX_OUTPUT_BYTES // (1024 * 1024)} MB download limit."
+            if ENGLISH
+            else f"脱敏文件超过 adapter 的 {MAX_OUTPUT_BYTES // (1024 * 1024)}MB 输出上限。"
+        )
+        return ModeIOApiError(
+            make_problem("OUTPUT_TOO_LARGE", detail, 502, str(job.get("request_id") or "")), None, job
+        )
 
 
 RedactClient = ModeIOClient
