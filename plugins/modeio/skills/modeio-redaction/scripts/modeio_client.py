@@ -61,6 +61,18 @@ def localized(zh: str, en: str) -> str:
     return en if ENGLISH else zh
 
 
+KEY_ADVICE = {
+    "API_KEY_SPEND_LIMIT_EXCEEDED": localized(
+        "请在 ModeIO 控制台的「API Keys」查看累计消费上限和处理中金额，剩余额度足够后再提交。",
+        "Check the lifetime spend limit and pending charges under API keys. Submit again when enough is available.",
+    ),
+    "PROJECT_INACTIVE": localized(
+        "请在 ModeIO 控制台核对项目状态，项目恢复后再调用。",
+        "Check Projects in the ModeIO console and resume the project before calling the API again.",
+    ),
+}
+
+
 # Generated category labels (npm run generate:redaction-categories).
 BUILT_IN_LABELS = {
     "person_name": localized("姓名", "Person name"),

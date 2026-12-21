@@ -44,6 +44,7 @@ from modeio_client import (  # noqa: E402
     BUILT_IN_LABELS,
     DEFAULT_BASE_URL,
     ENGLISH,
+    KEY_ADVICE,
     localized,
     FILE_TYPES,
     MAX_INPUT_BYTES,
@@ -561,11 +562,16 @@ def failure(error: ModeIOApiError, base_url: str, resume: Callable[[str], str] |
         )
     if code == "NOT_FOUND" and job_id:
         message = (
-            f"Job {job_id} was not found. Check the ID and use the API key that created the job."
+            f"Job {job_id} was not found. Check the ID and use a redaction key from the project that owns this job."
             if ENGLISH
-            else f"ModeIO 找不到任务 {job_id}：请核对任务 ID，并确认用的是创建它时的 API Key。"
+            else f"ModeIO 找不到任务 {job_id}：请核对任务 ID，并使用任务所在项目具备检测与脱敏权限的密钥。"
         )
         return Outcome("error", message, **fields)
+    if code in KEY_ADVICE:
+        guidance = (
+            f"Run {command} to retrieve the existing job." if ENGLISH else f"用 {command} 取回原任务。"
+        ) if job_created else localized("这次没有扣费。", "No charge.")
+        return Outcome("error", join_sentences(KEY_ADVICE[code], guidance), **fields)
     if job_created:
         message = join_sentences(
             (
@@ -723,7 +729,9 @@ def sync_failure(error: ModeIOApiError, base_url: str, action: str) -> Outcome:
             f"再运行一次会重新{action}，成功时按这一次扣费。"
         )
         return Outcome("error", join_sentences(reason, unknown_charge), **fields)
-    if code == "INSUFFICIENT_BALANCE":
+    if code in KEY_ADVICE:
+        message = join_sentences(localized("这次没有扣费。", "No charge."), KEY_ADVICE[code])
+    elif code == "INSUFFICIENT_BALANCE":
         message = localized(
             "ModeIO 账户余额不足，这次没有扣费。请在 ModeIO 控制台充值后再试。",
             "Insufficient balance. No charge. Add credit in the ModeIO console and try again.",
